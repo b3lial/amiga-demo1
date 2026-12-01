@@ -11,13 +11,12 @@
 #include "utils/utils.h"
 #include "gfx/graphicscontroller.h"
 #include "gfx/chunkyconverter.h"
+#include "gfx/doublebuffer.h"
 
 struct PlasmaContext {
     enum PlasmaState state;
-    struct BitMap *screenBitmaps[2];
-    struct Screen *plasmaScreens[2];
+    struct DoubleBuffer db;
     ULONG colorTable32[COLORMAP32_LONG_SIZE(PLASMA_SCREEN_COLORS)];
-    UBYTE currentBufferIndex;
     UBYTE *chunkyBuffer;          // half resolution plasma, fast RAM
     struct BitMap *smallBitmap;   // half resolution planar copy, chip RAM (blitter source)
     UWORD frame;
@@ -25,10 +24,7 @@ struct PlasmaContext {
 
 static struct PlasmaContext ctx = {
     .state = PLASMA_INIT,
-    .screenBitmaps = {NULL, NULL},
-    .plasmaScreens = {NULL, NULL},
     .colorTable32 = {0},
-    .currentBufferIndex = 0,
     .chunkyBuffer = NULL,
     .smallBitmap = NULL,
     .frame = 0
@@ -81,8 +77,6 @@ static void renderFrame(struct BitMap *destination) {
 
 //----------------------------------------
 UWORD fsmPlasma(void) {
-    UBYTE backBuffer;
-
     if (mouseClick()) {
         ctx.state = PLASMA_EXIT;
     }
@@ -92,12 +86,10 @@ UWORD fsmPlasma(void) {
             ctx.state = PLASMA_ANIMATE;
             break;
         case PLASMA_ANIMATE:
-            // render into the hidden screen, then show it at vertical blank
-            backBuffer = 1 - ctx.currentBufferIndex;
-            renderFrame(ctx.screenBitmaps[backBuffer]);
-            WaitTOF();
-            ScreenToFront(ctx.plasmaScreens[backBuffer]);
-            ctx.currentBufferIndex = backBuffer;
+            // draw into the buffer that is no longer displayed, then page flip
+            dbWaitBackBuffer(&ctx.db);
+            renderFrame(DB_BACK_BITMAP(&ctx.db));
+            dbFlip(&ctx.db);
             break;
         case PLASMA_EXIT:
             return FSM_PLASMA_FINISHED;
@@ -107,6 +99,7 @@ UWORD fsmPlasma(void) {
 }
 
 UWORD initPlasma(void) {
+    struct DoubleBufferConfig cfg;
     UWORD i;
     UWORD pos;
     UBYTE sector;
@@ -116,22 +109,6 @@ UWORD initPlasma(void) {
     UBYTE g;
     UBYTE b;
     writeLog("\n\n== initPlasma() ==\n");
-
-    // Allocate first screen bitmap for double buffering
-    ctx.screenBitmaps[0] = AllocBitMap(PLASMA_SCREEN_WIDTH, PLASMA_SCREEN_HEIGHT,
-                                       PLASMA_SCREEN_DEPTH, BMF_DISPLAYABLE | BMF_CLEAR, NULL);
-    if (!ctx.screenBitmaps[0]) {
-        writeLog("Error: Could not allocate plasma bitmap 0\n");
-        goto __exit_init_plasma;
-    }
-
-    // Allocate second screen bitmap for double buffering
-    ctx.screenBitmaps[1] = AllocBitMap(PLASMA_SCREEN_WIDTH, PLASMA_SCREEN_HEIGHT,
-                                       PLASMA_SCREEN_DEPTH, BMF_DISPLAYABLE | BMF_CLEAR, NULL);
-    if (!ctx.screenBitmaps[1]) {
-        writeLog("Error: Could not allocate plasma bitmap 1\n");
-        goto __exit_init_plasma;
-    }
 
     // Half resolution chunky buffer in fast RAM (CPU renders here)
     ctx.chunkyBuffer = AllocVec(PLASMA_CHUNKY_WIDTH * PLASMA_CHUNKY_HEIGHT, MEMF_ANY | MEMF_CLEAR);
@@ -175,37 +152,29 @@ UWORD initPlasma(void) {
     }
     ctx.colorTable32[COLORMAP32_LONG_SIZE(PLASMA_SCREEN_COLORS) - 1] = 0;
 
-    // Create first screen (hidden initially)
-    ctx.plasmaScreens[0] = createScreen(ctx.screenBitmaps[0], TRUE,
-                                        0, 0, PLASMA_SCREEN_WIDTH, PLASMA_SCREEN_HEIGHT,
-                                        PLASMA_SCREEN_DEPTH, NULL);
-    if (!ctx.plasmaScreens[0]) {
-        writeLog("Error: Could not create plasma screen 0\n");
+    // Open the double buffer: allocates both screen bitmaps and a single hidden screen
+    cfg.bitmapWidth = PLASMA_SCREEN_WIDTH;
+    cfg.bitmapHeight = PLASMA_SCREEN_HEIGHT;
+    cfg.depth = PLASMA_SCREEN_DEPTH;
+    cfg.screenX = 0;
+    cfg.screenY = 0;
+    cfg.screenWidth = PLASMA_SCREEN_WIDTH;
+    cfg.screenHeight = PLASMA_SCREEN_HEIGHT;
+    cfg.clip = NULL;
+    if (!openDoubleBuffer(&ctx.db, &cfg)) {
+        writeLog("Error: Could not open plasma double buffer\n");
         goto __exit_init_plasma;
     }
 
-    // Create second screen for double buffering (hidden initially)
-    ctx.plasmaScreens[1] = createScreen(ctx.screenBitmaps[1], TRUE,
-                                        0, 0, PLASMA_SCREEN_WIDTH, PLASMA_SCREEN_HEIGHT,
-                                        PLASMA_SCREEN_DEPTH, NULL);
-    if (!ctx.plasmaScreens[1]) {
-        writeLog("Error: Could not create plasma screen 1\n");
-        goto __exit_init_plasma;
-    }
+    // Single ViewPort, so one LoadRGB32 for AGA colors
+    LoadRGB32(DB_VIEWPORT(&ctx.db), ctx.colorTable32);
 
-    // Init double buffering - start with buffer 0
-    ctx.currentBufferIndex = 0;
-
-    // Load color tables for both screens using AGA LoadRGB32
-    LoadRGB32(&ctx.plasmaScreens[0]->ViewPort, ctx.colorTable32);
-    LoadRGB32(&ctx.plasmaScreens[1]->ViewPort, ctx.colorTable32);
-
-    // Render the first frame before showing the screen, otherwise the
-    // cleared bitmap would flash in palette color 0 (red)
-    renderFrame(ctx.screenBitmaps[ctx.currentBufferIndex]);
+    // Render the first frame into the visible buffer before showing the screen,
+    // otherwise the cleared bitmap would flash in palette color 0 (red)
+    renderFrame(DB_FRONT_BITMAP(&ctx.db));
 
     // Make screen visible
-    ScreenToFront(ctx.plasmaScreens[ctx.currentBufferIndex]);
+    ScreenToFront(ctx.db.screen);
 
     writeLog("Plasma effect initialized with rainbow palette\n");
     return FSM_PLASMA;
@@ -216,26 +185,11 @@ __exit_init_plasma:
 }
 
 void exitPlasma(void) {
-    UBYTE i;
     writeLog("\n== exitPlasma() ==\n");
 
-    // Wait for vertical blank before closing screens to avoid visual artifacts
-    WaitTOF();
-    for (i = 0; i < 2; i++) {
-        if (ctx.plasmaScreens[i]) {
-            CloseScreen(ctx.plasmaScreens[i]);
-            ctx.plasmaScreens[i] = NULL;
-        }
-    }
-    WaitTOF();
-
-    // Free screen bitmaps
-    for (i = 0; i < 2; i++) {
-        if (ctx.screenBitmaps[i]) {
-            FreeBitMap(ctx.screenBitmaps[i]);
-            ctx.screenBitmaps[i] = NULL;
-        }
-    }
+    // Waits out any outstanding blit and flip, then frees screen buffers,
+    // closes the screen and frees both screen bitmaps
+    closeDoubleBuffer(&ctx.db);
 
     if (ctx.smallBitmap) {
         FreeBitMap(ctx.smallBitmap);
@@ -247,9 +201,8 @@ void exitPlasma(void) {
         ctx.chunkyBuffer = NULL;
     }
 
-    // Reset state, buffer index and animation
+    // Reset state and animation
     ctx.state = PLASMA_INIT;
-    ctx.currentBufferIndex = 0;
     ctx.frame = 0;
 
     writeLog("Plasma effect cleaned up\n");
