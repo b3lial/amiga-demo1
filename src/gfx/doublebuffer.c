@@ -125,6 +125,9 @@ void closeDoubleBuffer(struct DoubleBuffer *db) {
 //----------------------------------------
 void dbWaitBackBuffer(struct DoubleBuffer *db) {
     if (!db->safeToWrite) {
+        // the previous front buffer is our new back buffer by role already (backIndex
+        // flipped in dbFlip), but the display DMA may still be scanning it. Wait for
+        // its safe message: sent when it leaves the display chain -> now safe to paint.
         waitForMessage(db->safePort);
         db->safeToWrite = TRUE;
     }
@@ -134,6 +137,7 @@ void dbWaitBackBuffer(struct DoubleBuffer *db) {
 void dbFlip(struct DoubleBuffer *db) {
     // previous flip must have reached the display before the next change
     if (!db->safeToChange) {
+        // wait until previous back buffer has become new front buffer
         waitForMessage(db->dispPort);
         db->safeToChange = TRUE;
     }
@@ -143,7 +147,12 @@ void dbFlip(struct DoubleBuffer *db) {
         WaitTOF();
     }
 
-    db->safeToChange = FALSE;
-    db->safeToWrite = FALSE;
+    // one flip requests two notifications from intuition, both sent at the next
+    // vertical blank when the beam switches to the new buffer:
+    db->safeToChange = FALSE;  // disp message of the buffer we just asked to display:
+                               // arrives when it IS displayed -> next flip allowed
+    db->safeToWrite = FALSE;   // safe message of the buffer taken out of the display
+                               // (our new back buffer via backIndex): arrives when the
+                               // DMA is done with it -> next paint allowed
     db->backIndex ^= 1;
 }
