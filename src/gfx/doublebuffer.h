@@ -20,6 +20,12 @@
  * first frame into DB_FRONT_BITMAP() and call ScreenToFront(db.screen) to
  * show it. Only flip while the screen is visible: buffer change messages
  * are tied to the display, so waiting on them for a hidden screen may block.
+ *
+ * Both ScreenBuffers wrap the module's own bitmaps with flags 0:
+ * AllocScreenBuffer(screen, NULL, SB_SCREEN_BITMAP) is rejected on screens
+ * opened via SA_BitMap (custom bitmap), verified on OS 3.1 and 3.1.4 with
+ * src/tools/dbuftest.c. Flip back and forth + safe/disp messages with this
+ * pattern were verified there as well.
  */
 
 struct DoubleBufferConfig {

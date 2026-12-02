@@ -1,5 +1,6 @@
 #include <exec/types.h>
 #include <exec/ports.h>
+#include <exec/memory.h>
 #include <graphics/gfx.h>
 #include <intuition/intuition.h>
 #include <intuition/screens.h>
@@ -55,9 +56,24 @@ BOOL openDoubleBuffer(struct DoubleBuffer *db, const struct DoubleBufferConfig *
         goto __exit_open_double_buffer;
     }
 
-    // buffer 0 wraps the bitmap the screen was opened with, buffer 1 our second bitmap
-    db->buffers[0] = AllocScreenBuffer(db->screen, NULL, SB_SCREEN_BITMAP);
+    writeLogFS("doublebuffer: AvailMem CHIP=%d FAST=%d ANY=%d\n",
+               AvailMem(MEMF_CHIP), AvailMem(MEMF_FAST), AvailMem(MEMF_ANY));
+
+    // AllocScreenBuffer(screen, NULL, SB_SCREEN_BITMAP) is rejected on screens
+    // opened via SA_BitMap (custom bitmaps) - verified with src/tools/dbuftest.c
+    // on intuition V40.85 (OS 3.1) and V40.87 (OS 3.1.4). On such screens every
+    // buffer, including the one holding the screen's current bitmap, must be
+    // wrapped from a caller-owned bitmap with flags 0.
+    db->buffers[0] = AllocScreenBuffer(db->screen, db->bitmaps[0], 0);
+    if (!db->buffers[0]) {
+        writeLogFS("Error: AllocScreenBuffer #0 (screen bitmap) failed. AvailMem CHIP=%d\n",
+                   AvailMem(MEMF_CHIP));
+    }
     db->buffers[1] = AllocScreenBuffer(db->screen, db->bitmaps[1], 0);
+    if (!db->buffers[1]) {
+        writeLogFS("Error: AllocScreenBuffer #1 (back bitmap) failed. AvailMem CHIP=%d\n",
+                   AvailMem(MEMF_CHIP));
+    }
     if (!db->buffers[0] || !db->buffers[1]) {
         writeLog("Error: Could not allocate screen buffers\n");
         goto __exit_open_double_buffer;
