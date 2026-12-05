@@ -18,15 +18,14 @@
 #include "gfx/zoom.h"
 #include "gfx/chunkyconverter.h"
 #include "gfx/movementcontroller.h"
+#include "gfx/doublebuffer.h"
 
 struct ShowLogoContext {
     enum ShowLogoState state;
     struct BitMap *logoBitmap;
-    struct BitMap *screenBitmaps[2];
-    struct Screen *logoscreens[2];
+    struct DoubleBuffer db;     // double buffered output: screen + two bitmaps
     UWORD dawnPaletteRGB4[256];
     UWORD *color0;
-    UBYTE currentBufferIndex;  // 0 or 1
     struct Task *mainTask;     // Main task pointer for signaling
     struct Task *bgTask;       // Background rotation and zoom preparation task
 };
@@ -34,11 +33,9 @@ struct ShowLogoContext {
 static struct ShowLogoContext ctx = {
     .state = SHOWLOGO_INIT,
     .logoBitmap = NULL,
-    .screenBitmaps = {NULL, NULL},
-    .logoscreens = {NULL, NULL},
+    .db = {0},
     .dawnPaletteRGB4 = {0},
     .color0 = NULL,
-    .currentBufferIndex = 0,
     .mainTask = NULL,
     .bgTask = NULL
 };
@@ -55,7 +52,6 @@ static UWORD performRotation(void);
 static UWORD performZoom(void);
 static UWORD performFadeOut(void);
 static UWORD paint(UBYTE *sourceChunkyBuffer, BOOL useStaticPosition);
-static void switchScreenData(void);
 static void convertChunkyToBitmap(UBYTE *sourceChunky, struct BitMap *destPlanar);
 
 //----------------------------------------
@@ -166,12 +162,13 @@ UWORD fsmShowLogo(void) {
 
 //----------------------------------------
 UWORD initShowLogo(void) {
+    struct DoubleBufferConfig cfg;
     UWORD i = 0;
     WORD logoX, logoY;
     struct Rectangle logoClip;
     writeLog("\n\n== initShowLogo() ==\n");
 
-    // load demo logo from file which we blit later into screenBitmap
+    // load demo logo from file which we blit later into the screen bitmap
     ctx.logoBitmap = loadBlob("img/dawn_224_224_8.RAW", SHOWLOGO_DAWN_DEPTH,
                           SHOWLOGO_DAWN_WIDTH, SHOWLOGO_DAWN_HEIGHT);
     if (!ctx.logoBitmap) {
@@ -183,26 +180,6 @@ UWORD initShowLogo(void) {
     loadColorMap("img/dawn_224_224_8.CMAP", ctx.dawnPaletteRGB4,
                  SHOWLOGO_DAWN_COLORS);
 
-    // load onscreen bitmap which will be shown on screen
-    ctx.screenBitmaps[0] = AllocBitMap(SHOWLOGO_SCREEN_WIDTH + SHOWLOGO_SCREEN_BORDER,
-                                SHOWLOGO_SCREEN_HEIGHT + SHOWLOGO_SCREEN_BORDER,
-                                SHOWLOGO_SCREEN_DEPTH, BMF_DISPLAYABLE | BMF_CLEAR,
-                                NULL);
-    if (!ctx.screenBitmaps[0]) {
-        writeLog("Error: Could not allocate memory for onscreen bitmap 0\n");
-        goto __exit_init_logo;
-    }
-
-    // load second onscreen bitmap which will be shown on screen for double buffering
-    ctx.screenBitmaps[1] = AllocBitMap(SHOWLOGO_SCREEN_WIDTH + SHOWLOGO_SCREEN_BORDER,
-                                SHOWLOGO_SCREEN_HEIGHT + SHOWLOGO_SCREEN_BORDER,
-                                SHOWLOGO_SCREEN_DEPTH, BMF_DISPLAYABLE | BMF_CLEAR,
-                                NULL);
-    if (!ctx.screenBitmaps[1]) {
-        writeLog("Error: Could not allocate memory for onscreen bitmap 1\n");
-        goto __exit_init_logo;
-    }
-
     // this color table will fade from white to logo
     ctx.color0 = AllocVec(sizeof(ctx.dawnPaletteRGB4), 0);
     if (!ctx.color0) {
@@ -213,38 +190,29 @@ UWORD initShowLogo(void) {
         ctx.color0[i] = 0x0fff;
     }
 
-    // create one screen which contains the demo logo
+    // Open the double buffer. The bitmaps are oversized by the border on each
+    // side; the screen is placed at -border/-border so the border area stays
+    // offscreen, and the display clip covers the inner screen area only.
     writeLog("Create screen\n");
     logoClip.MinX = 0;
     logoClip.MinY = 0;
     logoClip.MaxX = SHOWLOGO_SCREEN_WIDTH;
     logoClip.MaxY = SHOWLOGO_SCREEN_HEIGHT;
-    ctx.logoscreens[0] = createScreen(ctx.screenBitmaps[0], TRUE,
-                               -SHOWLOGO_SCREEN_BORDER, -SHOWLOGO_SCREEN_BORDER,
-                               SHOWLOGO_SCREEN_WIDTH + SHOWLOGO_SCREEN_BORDER,
-                               SHOWLOGO_SCREEN_HEIGHT + SHOWLOGO_SCREEN_BORDER,
-                               SHOWLOGO_SCREEN_DEPTH, &logoClip);
-    if (!ctx.logoscreens[0]) {
-        writeLog("Error: Could not allocate memory for logo screen 0\n");
+    cfg.bitmapWidth = SHOWLOGO_SCREEN_WIDTH + SHOWLOGO_SCREEN_BORDER;
+    cfg.bitmapHeight = SHOWLOGO_SCREEN_HEIGHT + SHOWLOGO_SCREEN_BORDER;
+    cfg.depth = SHOWLOGO_SCREEN_DEPTH;
+    cfg.screenX = -SHOWLOGO_SCREEN_BORDER;
+    cfg.screenY = -SHOWLOGO_SCREEN_BORDER;
+    cfg.screenWidth = SHOWLOGO_SCREEN_WIDTH + SHOWLOGO_SCREEN_BORDER;
+    cfg.screenHeight = SHOWLOGO_SCREEN_HEIGHT + SHOWLOGO_SCREEN_BORDER;
+    cfg.clip = &logoClip;
+    if (!openDoubleBuffer(&ctx.db, &cfg)) {
+        writeLog("Error: Could not open showlogo double buffer\n");
         goto __exit_init_logo;
     }
 
-    // create second screen which will be used for double buffering
-    ctx.logoscreens[1] = createScreen(ctx.screenBitmaps[1], TRUE,
-                               -SHOWLOGO_SCREEN_BORDER, -SHOWLOGO_SCREEN_BORDER,
-                               SHOWLOGO_SCREEN_WIDTH + SHOWLOGO_SCREEN_BORDER,
-                               SHOWLOGO_SCREEN_HEIGHT + SHOWLOGO_SCREEN_BORDER,
-                               SHOWLOGO_SCREEN_DEPTH, &logoClip);
-    if (!ctx.logoscreens[1]) {
-        writeLog("Error: Could not allocate memory for logo screen 1\n");
-        goto __exit_init_logo;
-    }
-
-    // init double buffering - start with buffer 0
-    ctx.currentBufferIndex = 0;
-
-    LoadRGB4(&ctx.logoscreens[0]->ViewPort, ctx.color0, SHOWLOGO_SCREEN_COLORS);
-    LoadRGB4(&ctx.logoscreens[1]->ViewPort, ctx.color0, SHOWLOGO_SCREEN_COLORS);
+    // Single ViewPort, so one LoadRGB4 for the fade palette
+    LoadRGB4(DB_VIEWPORT(&ctx.db), ctx.color0, SHOWLOGO_SCREEN_COLORS);
 
     // Total dimensions include borders on both sides: width + 2*border
     createStars(AMOUNT_OF_STARS, SHOWLOGO_SCREEN_WIDTH + 2 * SHOWLOGO_SCREEN_BORDER,
@@ -260,17 +228,19 @@ UWORD initShowLogo(void) {
     );
     getNextPosition(&logoX, &logoY);
 
-    // blit logo into screenBitmap and delete old bitmap
+    // Render the first frame into the visible buffer before showing the screen,
+    // otherwise the cleared bitmap would flash on display
     BltBitMap(ctx.logoBitmap, 0, 0,
-              ctx.screenBitmaps[ctx.currentBufferIndex],
+              DB_FRONT_BITMAP(&ctx.db),
               logoX, logoY,
               SHOWLOGO_DAWN_WIDTH, SHOWLOGO_DAWN_HEIGHT,
               0xC0, 0xff, 0);
 
-    paintStars(&ctx.logoscreens[ctx.currentBufferIndex]->RastPort, 42, 70);
+    paintStars(DB_FRONT_RP(&ctx.db), 42, 70);
+    WaitBlit();
 
     // make screen great again ;)
-    ScreenToFront(ctx.logoscreens[ctx.currentBufferIndex]);
+    ScreenToFront(ctx.db.screen);
     return FSM_SHOWLOGO;
 
 __exit_init_logo:
@@ -280,7 +250,6 @@ __exit_init_logo:
 
 //----------------------------------------
 void exitShowLogo(void) {
-    UBYTE i;
     ULONG receivedSignals;
 
     // Wait for background task to complete if it has been succesfully started
@@ -298,25 +267,13 @@ void exitShowLogo(void) {
         ctx.bgTask = NULL;
     }
 
-    WaitTOF();
-    for (i = 0; i < 2; i++) {
-        if (ctx.logoscreens[i]) {
-            CloseScreen(ctx.logoscreens[i]);
-            ctx.logoscreens[i] = NULL;
-        }
-    }
-    WaitTOF();
+    // Waits out any outstanding blit and flip, then frees screen buffers,
+    // closes the screen and frees both screen bitmaps
+    closeDoubleBuffer(&ctx.db);
 
     if (ctx.logoBitmap) {
         FreeBitMap(ctx.logoBitmap);
         ctx.logoBitmap = NULL;
-    }
-
-    for (i = 0; i < 2; i++) {
-        if (ctx.screenBitmaps[i]) {
-            FreeBitMap(ctx.screenBitmaps[i]);
-            ctx.screenBitmaps[i] = NULL;
-        }
     }
 
     if (ctx.color0) {
@@ -355,9 +312,8 @@ static UWORD fadeInFromWhite(void) {
 
     // update screen and show result of fade in step
     WaitTOF();
-    WaitBOVP(&ctx.logoscreens[0]->ViewPort);
-    LoadRGB4(&ctx.logoscreens[0]->ViewPort, ctx.color0, SHOWLOGO_SCREEN_COLORS);
-    LoadRGB4(&ctx.logoscreens[1]->ViewPort, ctx.color0, SHOWLOGO_SCREEN_COLORS);
+    WaitBOVP(DB_VIEWPORT(&ctx.db));
+    LoadRGB4(DB_VIEWPORT(&ctx.db), ctx.color0, SHOWLOGO_SCREEN_COLORS);
 
     if (!fade) {
         return SHOWLOGO_PREPARE_ROTATION_AND_ZOOM;
@@ -393,15 +349,16 @@ static UWORD paint(UBYTE *sourceChunkyBuffer, BOOL useStaticPosition) {
     ULONG bytesPerRow;
     WORD logoX, logoY;
 
+    // wait until the back buffer is no longer displayed, then render into it
+    dbWaitBackBuffer(&ctx.db);
+
     // Convert chunky buffer to bitmap if provided
     if (sourceChunkyBuffer) {
         convertChunkyToBitmap(sourceChunkyBuffer, ctx.logoBitmap);
     }
 
-    switchScreenData();
-
-    // Clear the entire screen bitmap before drawing
-    bitmap = ctx.screenBitmaps[ctx.currentBufferIndex];
+    // Clear the entire back bitmap before drawing
+    bitmap = DB_BACK_BITMAP(&ctx.db);
     bytesPerRow = bitmap->BytesPerRow;
     for (p = 0; p < bitmap->Depth; p++) {
         memset(bitmap->Planes[p], 0, bytesPerRow * (SHOWLOGO_SCREEN_HEIGHT + SHOWLOGO_SCREEN_BORDER));
@@ -416,19 +373,18 @@ static UWORD paint(UBYTE *sourceChunkyBuffer, BOOL useStaticPosition) {
 
     // Blit the logo
     BltBitMap(ctx.logoBitmap, 0, 0,
-              ctx.screenBitmaps[ctx.currentBufferIndex],
+              bitmap,
               logoX, logoY,
               SHOWLOGO_DAWN_WIDTH, SHOWLOGO_DAWN_HEIGHT,
               0xC0, 0xff, 0);
 
     // Animate the starfield background
     moveStars(AMOUNT_OF_STARS);
-    paintStars(&ctx.logoscreens[ctx.currentBufferIndex]->RastPort, 42, 70);
+    paintStars(DB_BACK_RP(&ctx.db), 42, 70);
+    WaitBlit();
 
-    WaitTOF();
-    WaitTOF();
-    WaitTOF();
-    ScreenToFront(ctx.logoscreens[ctx.currentBufferIndex]);
+    // show the freshly rendered buffer
+    dbFlip(&ctx.db);
 
     // Return current position index
     return getCurrentPositionIndex();
@@ -517,16 +473,6 @@ static UWORD performZoom(void) {
     // After two iterations of zoom AND when back at starting position, switch to fade out
     if ((loopCounter >= 2) && (positionIndex == 0))
     {
-        UBYTE otherBufferIndex = 1 - ctx.currentBufferIndex;
-
-        // Copy current buffer to the other buffer to ensure both buffers have identical content
-        // This is necessary for smooth double buffering during fade out
-        BltBitMap(ctx.screenBitmaps[ctx.currentBufferIndex], 0, 0,
-                  ctx.screenBitmaps[otherBufferIndex], 0, 0,
-                  SHOWLOGO_SCREEN_WIDTH + SHOWLOGO_SCREEN_BORDER,
-                  SHOWLOGO_SCREEN_HEIGHT + SHOWLOGO_SCREEN_BORDER,
-                  0xC0, 0xff, 0);
-
         return SHOWLOGO_FADEOUT;
     }
 
@@ -538,17 +484,18 @@ static UWORD performFadeOut(void) {
     static UWORD step = 0;
     UBYTE section;
     WORD srcY, srcX, destX;
-    UBYTE sourceBufferIndex = ctx.currentBufferIndex;
+    struct BitMap *source = DB_FRONT_BITMAP(&ctx.db);
 
     // Divide screen into 8 horizontal sections (320x32 each)
     #define NUM_SECTIONS 8
     #define SECTION_HEIGHT (SHOWLOGO_SCREEN_HEIGHT / NUM_SECTIONS)
     #define STEP_SIZE 2
 
-    // Switch to the other buffer for rendering
-    switchScreenData();
+    // wait until the back buffer is no longer displayed
+    dbWaitBackBuffer(&ctx.db);
 
-    // Blit each section with alternating left/right displacement
+    // Blit each section from the displayed buffer into the back buffer
+    // with alternating left/right displacement
     for (section = 0; section < NUM_SECTIONS; section++) {
         srcY = SHOWLOGO_SCREEN_BORDER + (section * SECTION_HEIGHT);
 
@@ -561,13 +508,15 @@ static UWORD performFadeOut(void) {
             destX = SHOWLOGO_SCREEN_BORDER - STEP_SIZE; // Shift left by 1 pixel (into border area)
         }
 
-        BltBitMap(ctx.screenBitmaps[sourceBufferIndex], srcX, srcY,
-                  ctx.screenBitmaps[ctx.currentBufferIndex], destX, srcY,
+        BltBitMap(source, srcX, srcY,
+                  DB_BACK_BITMAP(&ctx.db), destX, srcY,
                   SHOWLOGO_SCREEN_WIDTH + STEP_SIZE, SECTION_HEIGHT,
                   0xC0, 0xff, 0);
     }
+    WaitBlit();
 
-    ScreenToFront(ctx.logoscreens[ctx.currentBufferIndex]);
+    // show the freshly rendered buffer
+    dbFlip(&ctx.db);
 
     step+=STEP_SIZE;
 
@@ -602,10 +551,4 @@ static void convertChunkyToBitmap(UBYTE *sourceChunky, struct BitMap *destPlanar
     c2p.chunkybuffer = sourceChunky;
     ChunkyToPlanarAsm(&c2p);
 #endif
-}
-
-//----------------------------------------
-static void switchScreenData(void) {
-    // Flip between buffer 0 and 1
-    ctx.currentBufferIndex = 1 - ctx.currentBufferIndex;
 }
