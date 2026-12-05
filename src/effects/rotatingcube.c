@@ -12,17 +12,15 @@
 #include "fsmstates.h"
 #include "utils/utils.h"
 #include "utils/timecontroller.h"
-#include "gfx/graphicscontroller.h"
 #include "gfx/fixedpoint.h"
 #include "gfx/rotation.h"
 #include "gfx/chunkyconverter.h"
+#include "gfx/doublebuffer.h"
 
 struct RotatingCubeContext {
     enum RotatingCubeState state;
-    struct BitMap *screenBitmaps[2];
-    struct Screen *cubeScreens[2];
+    struct DoubleBuffer db;     // double buffered output: screen + two bitmaps
     ULONG colorTable[ROTATINGCUBE_SCREEN_COLORS * 3 + 2];  // LoadRGB32 format: (count<<16)|0, R, G, B, ..., 0
-    UBYTE currentBufferIndex;  // 0 or 1
     RayDirection *rayDirections;  // Dynamically allocated array of ray directions
     RayOrigin rayOrigin;  // Shared origin for all rays (camera position)
     UBYTE *rotationBuffers[ROTATION_STEPS];    // Chunky buffers for each rotation step
@@ -40,10 +38,8 @@ struct RotatingCubeContext {
 
 static struct RotatingCubeContext ctx = {
     .state = ROTATINGCUBE_INIT,
-    .screenBitmaps = {NULL, NULL},
-    .cubeScreens = {NULL, NULL},
+    .db = {0},
     .colorTable = {0},
-    .currentBufferIndex = 0,
     .rayDirections = NULL,
     .rayOrigin = {0, 0, 0},  // Will be set to cube object space in generate_screen_rays()
     .rotationBuffers = {NULL},      // Will be allocated in initRotatingCube()
@@ -446,11 +442,9 @@ static void draw(UWORD yBase, WORD cubeX) {
     static UBYTE stepIndex = 0;
     struct RastPort *rp;
 
-    WaitTOF();
-
-    // Switch buffers
-    ctx.currentBufferIndex = 1 - ctx.currentBufferIndex;
-    rp = &ctx.cubeScreens[ctx.currentBufferIndex]->RastPort;
+    // draw into the buffer that is no longer displayed, then page flip
+    dbWaitBackBuffer(&ctx.db);
+    rp = DB_BACK_RP(&ctx.db);
 
     // Convert chunky buffers to intermediate planar bitmaps
     convertChunkyToBitmap(ctx.rotationBuffers[stepIndex],   ctx.cubePlanarBitmap);
@@ -477,7 +471,7 @@ static void draw(UWORD yBase, WORD cubeX) {
                           ctx.silhouettePlanarBitmap->Planes[0]);
     WaitBlit();
 
-    ScreenToFront(ctx.cubeScreens[ctx.currentBufferIndex]);
+    dbFlip(&ctx.db);
 
     stepIndex = (stepIndex < ROTATION_STEPS - 1) ? stepIndex + 1 : 0;
 }
@@ -519,13 +513,10 @@ UWORD fsmRotatingCube(void) {
         }
         case ROTATINGCUBE_FADEIN:
         {
-            UBYTE i;
             draw(ROTATINGCUBE_SCREEN_HEIGHT, BORDER_WIDTH);
-            // Scroll both viewports to the same offset so switching screens stays consistent
-            for (i = 0; i < 2; i++) {
-                ctx.cubeScreens[i]->ViewPort.RasInfo->RyOffset = (WORD)ctx.fadeInOffset;
-                ScrollVPort(&ctx.cubeScreens[i]->ViewPort);
-            }
+            // Scroll the single viewport into the rendered (bottom) half of the bitmap
+            DB_VIEWPORT(&ctx.db)->RasInfo->RyOffset = (WORD)ctx.fadeInOffset;
+            ScrollVPort(DB_VIEWPORT(&ctx.db));
             ctx.fadeInOffset += FADEIN_SPEED;
             if (ctx.fadeInOffset >= ROTATINGCUBE_SCREEN_HEIGHT) {
                 ctx.fadeInOffset = ROTATINGCUBE_SCREEN_HEIGHT;
@@ -574,30 +565,9 @@ UWORD fsmRotatingCube(void) {
 
 //----------------------------------------
 UWORD initRotatingCube(void) {
+    struct DoubleBufferConfig cfg;
     UBYTE i;
     writeLog("\n\n== initRotatingCube() ==\n");
-
-    // Allocate first screen bitmap (double height: top half stays black, cube rendered in bottom half)
-    ctx.screenBitmaps[0] = AllocBitMap(ROTATINGCUBE_SCREEN_WIDTH,
-                                       ROTATINGCUBE_SCREEN_HEIGHT * 2,
-                                       ROTATINGCUBE_SCREEN_DEPTH,
-                                       BMF_DISPLAYABLE | BMF_CLEAR,
-                                       NULL);
-    if (!ctx.screenBitmaps[0]) {
-        writeLog("Error: Could not allocate memory for rotating cube bitmap 0\n");
-        goto __exit_init_cube;
-    }
-
-    // Allocate second screen bitmap for double buffering (also double height)
-    ctx.screenBitmaps[1] = AllocBitMap(ROTATINGCUBE_SCREEN_WIDTH,
-                                       ROTATINGCUBE_SCREEN_HEIGHT * 2,
-                                       ROTATINGCUBE_SCREEN_DEPTH,
-                                       BMF_DISPLAYABLE | BMF_CLEAR,
-                                       NULL);
-    if (!ctx.screenBitmaps[1]) {
-        writeLog("Error: Could not allocate memory for rotating cube bitmap 1\n");
-        goto __exit_init_cube;
-    }
 
     // Initialize color table for LoadRGB32 (AGA 8-bit per channel)
     // Format: (count<<16)|first_register, R, G, B, R, G, B, ..., 0
@@ -628,37 +598,27 @@ UWORD initRotatingCube(void) {
     }
     ctx.colorTable[1 + ROTATINGCUBE_SCREEN_COLORS * 3] = 0;  // Terminator
 
-    // Create first screen
-    ctx.cubeScreens[0] = createScreen(ctx.screenBitmaps[0], TRUE,
-                                      0, 0,
-                                      ROTATINGCUBE_SCREEN_WIDTH,
-                                      ROTATINGCUBE_SCREEN_HEIGHT,
-                                      ROTATINGCUBE_SCREEN_DEPTH, NULL);
-    if (!ctx.cubeScreens[0]) {
-        writeLog("Error: Could not allocate memory for rotating cube screen 0\n");
+    // Open the double buffer. The bitmaps are double height (top half stays
+    // black, cube is rendered into the bottom half); the viewport only shows
+    // one screen height and is scrolled down during the fade-in.
+    cfg.bitmapWidth = ROTATINGCUBE_SCREEN_WIDTH;
+    cfg.bitmapHeight = ROTATINGCUBE_SCREEN_HEIGHT * 2;
+    cfg.depth = ROTATINGCUBE_SCREEN_DEPTH;
+    cfg.screenX = 0;
+    cfg.screenY = 0;
+    cfg.screenWidth = ROTATINGCUBE_SCREEN_WIDTH;
+    cfg.screenHeight = ROTATINGCUBE_SCREEN_HEIGHT;
+    cfg.clip = NULL;
+    if (!openDoubleBuffer(&ctx.db, &cfg)) {
+        writeLog("Error: Could not open rotating cube double buffer\n");
         goto __exit_init_cube;
     }
 
-    // Create second screen for double buffering
-    ctx.cubeScreens[1] = createScreen(ctx.screenBitmaps[1], TRUE,
-                                      0, 0,
-                                      ROTATINGCUBE_SCREEN_WIDTH,
-                                      ROTATINGCUBE_SCREEN_HEIGHT,
-                                      ROTATINGCUBE_SCREEN_DEPTH, NULL);
-    if (!ctx.cubeScreens[1]) {
-        writeLog("Error: Could not allocate memory for rotating cube screen 1\n");
-        goto __exit_init_cube;
-    }
-
-    // Init double buffering - start with buffer 0
-    ctx.currentBufferIndex = 0;
-
-    // Load color tables for both screens using AGA LoadRGB32
-    LoadRGB32(&ctx.cubeScreens[0]->ViewPort, ctx.colorTable);
-    LoadRGB32(&ctx.cubeScreens[1]->ViewPort, ctx.colorTable);
+    // Single ViewPort, so one LoadRGB32 for AGA colors
+    LoadRGB32(DB_VIEWPORT(&ctx.db), ctx.colorTable);
 
     // Make screen visible
-    ScreenToFront(ctx.cubeScreens[ctx.currentBufferIndex]);
+    ScreenToFront(ctx.db.screen);
     return FSM_ROTATINGCUBE;
 
 __exit_init_cube:
@@ -705,14 +665,9 @@ void exitRotatingCube(void) {
         ctx.rayDirections = NULL;
     }
 
-    WaitTOF();
-    for (i = 0; i < 2; i++) {
-        if (ctx.cubeScreens[i]) {
-            CloseScreen(ctx.cubeScreens[i]);
-            ctx.cubeScreens[i] = NULL;
-        }
-    }
-    WaitTOF();
+    // Waits out any outstanding blit and flip, then frees screen buffers,
+    // closes the screen and frees both screen bitmaps
+    closeDoubleBuffer(&ctx.db);
 
     if (ctx.cubePlanarBitmap) {
         FreeBitMap(ctx.cubePlanarBitmap);
@@ -722,13 +677,6 @@ void exitRotatingCube(void) {
     if (ctx.silhouettePlanarBitmap) {
         FreeBitMap(ctx.silhouettePlanarBitmap);
         ctx.silhouettePlanarBitmap = NULL;
-    }
-
-    for (i = 0; i < 2; i++) {
-        if (ctx.screenBitmaps[i]) {
-            FreeBitMap(ctx.screenBitmaps[i]);
-            ctx.screenBitmaps[i] = NULL;
-        }
     }
 
     ctx.state = ROTATINGCUBE_INIT;
