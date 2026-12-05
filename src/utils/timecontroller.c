@@ -59,3 +59,21 @@ ULONG getSystemTime(void) {
 
     return currentTime.tv_secs;
 }
+
+//----------------------------------------
+BOOL sleepMicroseconds(ULONG microseconds) {
+    if (timerReq == NULL) {
+        return FALSE;
+    }
+
+    // TR_ADDREQUEST on the timer device (opened in UNIT_MICROHZ mode) treats
+    // tr_time as a relative delay in microseconds and keeps the request
+    // in-flight until it elapses. DoIO() blocks the calling task until then,
+    // so lower priority tasks (e.g. background precomputation) get the CPU.
+    // Same DoIO mechanism the working getSystemTime() above relies on.
+    timerReq->tr_node.io_Command = TR_ADDREQUEST;
+    timerReq->tr_time.tv_sec = microseconds / 1000000;
+    timerReq->tr_time.tv_usec = microseconds % 1000000;
+
+    return (DoIO((struct IORequest *)timerReq) == 0);
+}

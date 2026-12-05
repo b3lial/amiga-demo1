@@ -388,6 +388,10 @@ static UWORD paint(UBYTE *sourceChunkyBuffer, BOOL useStaticPosition) {
     // show the freshly rendered buffer
     dbFlip(&ctx.db);
 
+    // Throttle the step rate: dbFlip() only paces at vblank, this timer sleep
+    // stretches each step to SHOWLOGO_STEP_DELAY_US.
+    sleepMicroseconds(SHOWLOGO_STEP_DELAY_US);
+
     // Return current position index
     return getCurrentPositionIndex();
 }

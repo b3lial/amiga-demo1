@@ -34,6 +34,12 @@ enum ShowLogoState {
 
 #define AMOUNT_OF_STARS 70
 
+// Pacing for the paint-driven steps (static/delay, rotation and zoom
+// sequences): minimum time per step in microseconds, applied inside paint()
+// after the flip. dbFlip() already paces at vblank, this stretches the step
+// rate to ~16 steps/s, matching the old WaitTOF()x3 throttle. Tune to taste.
+#define SHOWLOGO_STEP_DELAY_US 60000
+
 UWORD fsmShowLogo(void);
 UWORD initShowLogo(void);
 void exitShowLogo(void);
