@@ -135,8 +135,12 @@ __exit_demo:
 }
 
 //----------------------------------------
+// AmigaOS offers no API to query the chipset generation, so we read the AGA
+// chip ID bit directly: bit 9 of VPOSR ($DFF004) is hardwired to 1 on AGA
+// machines and reads 0 on OCS/ECS. volatile prevents the compiler from
+// caching or eliding the hardware read.
 int isAga(void) {
-    short int *vposr = (short int *)0xdff004;
+    volatile UWORD *vposr = (volatile UWORD *)0xDFF004;
 
-    return *vposr & (1 << 9);
+    return (*vposr & (1 << 9)) != 0;
 }
