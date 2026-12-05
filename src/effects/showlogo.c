@@ -310,8 +310,10 @@ static UWORD fadeInFromWhite(void) {
         ctx.color0[i] -= decrementer;
     }
 
-    // update screen and show result of fade in step
-    WaitTOF();
+    // update screen and show result of fade in step.
+    // WaitBOVP is enough: it waits until the beam left the viewport, which is
+    // the safe moment for the copper based palette load. The double buffer
+    // messages don't cover palette changes, so the sync stays here.
     WaitBOVP(DB_VIEWPORT(&ctx.db));
     LoadRGB4(DB_VIEWPORT(&ctx.db), ctx.color0, SHOWLOGO_SCREEN_COLORS);
 
