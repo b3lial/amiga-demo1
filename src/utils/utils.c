@@ -56,7 +56,10 @@ BOOL writeLogFS(const char* formatString, ...) {
     char str[DEMO_STR_MAX];
     va_list args;
     va_start(args, formatString);
-    vsprintf(str, formatString, args);
+    // vsnprintf, not vsprintf: DEMO_STR_MAX is small and callers cannot keep
+    // every message short forever - an overlong format used to overflow the
+    // stack buffer and crash the demo (seen during the plasma diagnostics).
+    vsnprintf(str, sizeof(str), formatString, args);
     va_end(args);
     return writeLog(str);
 }

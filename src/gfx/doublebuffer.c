@@ -14,10 +14,23 @@
 #include "utils/utils.h"
 
 //----------------------------------------
-static void waitForMessage(struct MsgPort *port) {
+// TEMPORARY DIAGNOSTIC, see struct DoubleBufferDiag in doublebuffer.h
+struct DoubleBufferDiag dbDiag = {0};
+
+//----------------------------------------
+// Waits until 'port' has a message. Returns TRUE if it actually had to block
+// (i.e. the message was not already queued), FALSE if a message was pending -
+// used by the diagnostic counters to tell blocking waits from free ones.
+static BOOL waitForMessage(struct MsgPort *port) {
+    BOOL blocked = FALSE;
+    if (GetMsg(port)) {
+        return FALSE;  // message already queued, no block
+    }
+    blocked = TRUE;
     while (!GetMsg(port)) {
         WaitPort(port);
     }
+    return blocked;
 }
 
 //----------------------------------------
@@ -144,22 +157,29 @@ void dbWaitBackBuffer(struct DoubleBuffer *db) {
         // the previous front buffer is our new back buffer by role already (backIndex
         // flipped in dbFlip), but the display DMA may still be scanning it. Wait for
         // its safe message: sent when it leaves the display chain -> now safe to paint.
-        waitForMessage(db->safePort);
+        if (waitForMessage(db->safePort)) {
+            dbDiag.safeWaitBlocked++;  // TEMPORARY DIAGNOSTIC
+        }
         db->safeToWrite = TRUE;
     }
 }
 
 //----------------------------------------
 void dbFlip(struct DoubleBuffer *db) {
+    dbDiag.flipCalls++;  // TEMPORARY DIAGNOSTIC
+
     // previous flip must have reached the display before the next change
     if (!db->safeToChange) {
         // wait until previous back buffer has become new front buffer
-        waitForMessage(db->dispPort);
+        if (waitForMessage(db->dispPort)) {
+            dbDiag.dispWaitBlocked++;  // TEMPORARY DIAGNOSTIC
+        }
         db->safeToChange = TRUE;
     }
 
     // fails transiently, e.g. while intuition is busy with the screen
     while (!ChangeScreenBuffer(db->screen, db->buffers[db->backIndex])) {
+        dbDiag.csbRetries++;  // TEMPORARY DIAGNOSTIC
         WaitTOF();
     }
 

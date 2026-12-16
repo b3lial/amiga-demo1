@@ -42,8 +42,21 @@ Status: implemented and verified on the host (stub-header unit tests:
 isqrt32 exhaustive + distance-table invariants PASS; frame dumps match the
 Python PoC within <= 6 palette levels for the first ~600 frames, <= 10 at
 t=2000 due to accumulated rounding of the phase constants - inherent to the
-integer port, not a bug). Still needs a build on the Amiga toolchain
-(m68k-amigaos-gcc / vasmm68k_mot, not available on the dev machine).
+integer port, not a bug).
+
+Performance finding (2026-12, on the TF060): the effect ran at ~10 fps.
+Instrumentation (vsync-tick clock from CIA A TOD, 50 Hz) attributed ~80 ms
+per frame to `BitMapScale()` + `WaitBlit()` (chip->chip 2x planar scale),
+while computePlasma was ~10 ms and c2p ~0. Fix: drop the blitter scaling
+entirely - duplicate pixels 2x in the chunky domain on the CPU (~1 ms) and
+run the c2p straight into the full size destination bitmap. `smallBitmap`,
+`BitMapScale` and `WaitBlit` are gone from plasma.c. Lesson: never assume
+graphics.library's BitMapScale is fast for planar 2x - measure first.
+
+Temporary diagnostics still in the tree (remove once 50 fps is confirmed):
+plasma.c diag block + getVblankTicks(), dbDiag counters in doublebuffer.c/h.
+Note: writeLogFS() had an unbounded vsprintf into a 120-byte buffer (latent
+crash); now uses vsnprintf - keep that fix.
 
 Design that was implemented:
 

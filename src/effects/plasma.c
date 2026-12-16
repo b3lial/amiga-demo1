@@ -3,8 +3,14 @@
  *
  * Port of the Python PoC (five summed sine terms with a wandering Lissajous
  * center) to integer-only arithmetic for the 68k. Rendered at half resolution
- * (160x128), converted chunky -> planar by the c2p asm, then scaled 2x by the
- * blitter into the double-buffered screen bitmap.
+ * (160x128), duplicated 2x in the chunky domain by the CPU, then converted
+ * chunky -> planar by the c2p asm straight into the full size screen bitmap
+ * of the double buffer.
+ *
+ * (The original plan scaled planar 160x128 -> 320x256 with BitMapScale(); on
+ * real hardware that chip->chip 2x blit measured ~80 ms/frame - diagnostics
+ * of 2026-12 - and throttled the effect to 10 fps. The CPU-side chunky
+ * duplication costs ~1 ms, so the blitter is gone entirely.)
  *
  * ============================================================================
  * HOW A PIXEL VALUE IS COMPUTED (the whole effect in one formula)
@@ -105,7 +111,6 @@
 #include <exec/types.h>
 #include <exec/memory.h>
 #include <graphics/gfx.h>
-#include <graphics/scale.h>
 #include <clib/graphics_protos.h>
 #include <clib/intuition_protos.h>
 #include <clib/exec_protos.h>
@@ -114,6 +119,7 @@
 #include "plasma_tables.h"
 #include "fsmstates.h"
 #include "utils/utils.h"
+#include "utils/timecontroller.h"
 #include "gfx/graphicscontroller.h"
 #include "gfx/chunkyconverter.h"
 #include "gfx/doublebuffer.h"
@@ -122,8 +128,8 @@ struct PlasmaContext {
     enum PlasmaState state;
     struct DoubleBuffer db;
     ULONG colorTable32[COLORMAP32_LONG_SIZE(PLASMA_SCREEN_COLORS)];
-    UBYTE *chunkyBuffer;          // half resolution plasma, fast RAM
-    struct BitMap *smallBitmap;   // half resolution planar copy, chip RAM (blitter source)
+    UBYTE *chunkyBuffer;          // half resolution plasma (compute domain), fast RAM
+    UBYTE *chunkyFull;            // full size 2x chunky expansion, fast RAM (c2p source)
     UWORD frame;
 
     // Per-frame sine term tables, rebuilt in computePlasma() (UBYTE 0..51 each,
@@ -143,7 +149,7 @@ static struct PlasmaContext ctx = {
     .state = PLASMA_INIT,
     .colorTable32 = {0},
     .chunkyBuffer = NULL,
-    .smallBitmap = NULL,
+    .chunkyFull = NULL,
     .frame = 0,
     .radial = NULL,
     .bigDist = NULL
@@ -321,31 +327,79 @@ static void computePlasma(void) {
 }
 
 //----------------------------------------
-// chunky (fast RAM) -> c2p -> small planar bitmap -> blitter 2x scale -> screen bitmap
+// TEMPORARY DIAGNOSTIC (flicker/slowdown investigation, remove afterwards).
+// Millisecond-scale clock: the CIA A time-of-day counter is a 24-bit binary
+// counter clocked with the 50 Hz PAL vsync tick (Amiga Hardware Reference,
+// CIA appendix: todlo=$BFE801, todmid=$BFE901, todhi=$BFEA01; CIA A lives on
+// the odd byte lane, hence UBYTE reads; read order hi->mid->lo latches the
+// value). One tick = 20 ms; the 24-bit counter wraps after ~3.9 days.
+static ULONG getVblankTicks(void) {
+    volatile UBYTE *todhi  = (volatile UBYTE *)0xBFEA01;
+    volatile UBYTE *todmid = (volatile UBYTE *)0xBFE901;
+    volatile UBYTE *todlo  = (volatile UBYTE *)0xBFE801;
+    ULONG hi  = *todhi;   // reading hi latches mid and lo
+    ULONG mid = *todmid;
+    ULONG lo  = *todlo;
+    return (hi << 16) | (mid << 8) | lo;
+}
+
+// TEMPORARY DIAGNOSTIC accumulators: vsync ticks spent per renderFrame phase
+// in the current 50-frame window (summed per-call deltas; a call spanning n
+// ticks contributes n, so the sums attribute the window's ticks to phases).
+static ULONG diagTickCompute = 0;
+static ULONG diagTickExpand  = 0;
+static ULONG diagTickC2p     = 0;
+
+//----------------------------------------
+// chunky (fast RAM, half res) -> 2x expand (fast RAM, CPU) -> c2p into the
+// full size destination bitmap.
+//
+// The original plan scaled planar 160x128 -> 320x256 with BitMapScale(); on
+// real hardware that chip->chip 2x blit measured ~80 ms/frame (diagnostics,
+// 2026-12) and throttled the whole effect to 10 fps. Duplicating pixels in
+// the chunky domain instead costs ~1 ms of CPU, and the c2p then converts
+// straight into the full size destination - one less chip RAM round trip and
+// no blitter at all.
 static void renderFrame(struct BitMap *destination) {
     struct c2pStruct c2p;
-    struct BitScaleArgs scale = {0};
+    UWORD y;
+    UWORD x;
+    ULONG t0;   // TEMPORARY DIAGNOSTIC
+    ULONG t1;
+    ULONG t2;
+    ULONG t3;
 
+    t0 = getVblankTicks();
     computePlasma();
+    t1 = getVblankTicks();
+    diagTickCompute += (t1 - t0) & 0xFFFFFF;
 
-    c2p.bmap = ctx.smallBitmap;
+    // 2x nearest neighbour expansion, row pairs duplicated byte-wise
+    for (y = 0; y < PLASMA_CHUNKY_HEIGHT; y++) {
+        const UBYTE *src = &ctx.chunkyBuffer[y * PLASMA_CHUNKY_WIDTH];
+        UBYTE *dst0 = &ctx.chunkyFull[(2 * y) * PLASMA_SCREEN_WIDTH];
+        UBYTE *dst1 = dst0 + PLASMA_SCREEN_WIDTH;
+        for (x = 0; x < PLASMA_CHUNKY_WIDTH; x++) {
+            UBYTE v = src[x];
+            dst0[2 * x]     = v;
+            dst0[2 * x + 1] = v;
+            dst1[2 * x]     = v;
+            dst1[2 * x + 1] = v;
+        }
+    }
+    t2 = getVblankTicks();
+    diagTickExpand += (t2 - t1) & 0xFFFFFF;
+
+    // chunky -> planar straight into the (full size) destination bitmap
+    c2p.bmap = destination;
     c2p.startX = 0;
     c2p.startY = 0;
-    c2p.width = PLASMA_CHUNKY_WIDTH;
-    c2p.height = PLASMA_CHUNKY_HEIGHT;
-    c2p.chunkybuffer = ctx.chunkyBuffer;
+    c2p.width = PLASMA_SCREEN_WIDTH;
+    c2p.height = PLASMA_SCREEN_HEIGHT;
+    c2p.chunkybuffer = ctx.chunkyFull;
     ChunkyToPlanarAsm(&c2p);
-
-    scale.bsa_SrcWidth = PLASMA_CHUNKY_WIDTH;
-    scale.bsa_SrcHeight = PLASMA_CHUNKY_HEIGHT;
-    scale.bsa_XSrcFactor = 1;
-    scale.bsa_YSrcFactor = 1;
-    scale.bsa_XDestFactor = 2;
-    scale.bsa_YDestFactor = 2;
-    scale.bsa_SrcBitMap = ctx.smallBitmap;
-    scale.bsa_DestBitMap = destination;
-    BitMapScale(&scale);
-    WaitBlit();
+    t3 = getVblankTicks();
+    diagTickC2p += (t3 - t2) & 0xFFFFFF;
 
     ctx.frame++;
 }
@@ -363,8 +417,63 @@ UWORD fsmPlasma(void) {
         case PLASMA_ANIMATE:
             // draw into the buffer that is no longer displayed, then page flip
             dbWaitBackBuffer(&ctx.db);
-            renderFrame(DB_BACK_BITMAP(&ctx.db));
-            dbFlip(&ctx.db);
+
+            // TEMPORARY DIAGNOSTIC (remove after the flicker investigation):
+            // logs the real on-machine update rate. The video analysis claimed
+            // ~10 distinct frames/s; PAL vblank pacing should give 50. The two
+            // timestamps per line differ by the seconds spent for 50 rendered
+            // frames: ~1 s => 50 fps (video/recorder artifact), ~5 s => 10 fps
+            // (the demo itself is slow, and then we split wait vs render time
+            // next). Read it with:  type ram:starlight-demo.log
+            //
+            // Second window (confirmed 10 fps): attribute the ~80 ms/frame.
+            //  - renderSecs: seconds spent inside renderFrame() in this window
+            //    (sum of per-frame getSystemTime() deltas; ~1 s resolution, so
+            //    over a 50-frame window it approximates the render total).
+            //    renderSecs ~= window seconds  => renderFrame is the eater.
+            //    renderSecs ~= 0               => the waits/flip are the eater.
+            //  - dbDiag.*: blocking waits and ChangeScreenBuffer retries.
+            //    csbRetries ~ 200 per 50 flips => the retry loop burns the time.
+            //    safeWaitBlocked/dispWaitBlocked ~ 50 per window => one blocking
+            //    vblank wait per phase per frame (normal); ~150+ => extra vblanks.
+            {
+                static UWORD diagFrames = 0;
+                static ULONG diagRenderSecs = 0;
+                static ULONG diagWindowStart = 0;
+                ULONG tA;
+                ULONG tB;
+                ULONG tNow;
+
+                tA = getSystemTime();
+                renderFrame(DB_BACK_BITMAP(&ctx.db));
+                tB = getSystemTime();
+                diagRenderSecs += tB - tA;
+                dbFlip(&ctx.db);
+
+                tNow = getSystemTime();
+                if (diagFrames == 0) {
+                    diagWindowStart = tNow;
+                }
+                if (diagFrames > 0 && (diagFrames % 50) == 0) {
+                    // Split over two lines: writeLogFS() formats into a fixed
+                    // 120-byte buffer (DEMO_STR_MAX), one long line used to
+                    // overflow it and crash the demo.
+                    writeLogFS("plasma diag: frame %lu window %lu s renderSecs %lu flips %lu\n",
+                               (ULONG)ctx.frame, tNow - diagWindowStart, diagRenderSecs,
+                               dbDiag.flipCalls);
+                    writeLogFS("plasma diag: safeBlocked %lu dispBlocked %lu csbRetries %lu "
+                               "compute %lums expand %lums c2p %lums\n",
+                               dbDiag.safeWaitBlocked, dbDiag.dispWaitBlocked,
+                               dbDiag.csbRetries, diagTickCompute * 20,
+                               diagTickExpand * 20, diagTickC2p * 20);
+                    diagWindowStart = tNow;
+                    diagRenderSecs = 0;
+                    diagTickCompute = 0;   // TEMPORARY DIAGNOSTIC
+                    diagTickExpand = 0;
+                    diagTickC2p = 0;
+                }
+                diagFrames++;
+            }
             break;
         case PLASMA_EXIT:
             return FSM_PLASMA_FINISHED;
@@ -392,11 +501,12 @@ UWORD initPlasma(void) {
         goto __exit_init_plasma;
     }
 
-    // Half resolution planar bitmap in chip RAM, source for the blitter scaling
-    ctx.smallBitmap = AllocBitMap(PLASMA_CHUNKY_WIDTH, PLASMA_CHUNKY_HEIGHT,
-                                  PLASMA_SCREEN_DEPTH, BMF_CLEAR, NULL);
-    if (!ctx.smallBitmap) {
-        writeLog("Error: Could not allocate plasma small bitmap\n");
+    // Full size chunky buffer in fast RAM: 2x expansion target that the c2p
+    // converts straight into the full size destination bitmap (no blitter
+    // scaling - see renderFrame)
+    ctx.chunkyFull = AllocVec(PLASMA_SCREEN_WIDTH * PLASMA_SCREEN_HEIGHT, MEMF_FAST | MEMF_CLEAR);
+    if (!ctx.chunkyFull) {
+        writeLog("Error: Could not allocate plasma full chunky buffer\n");
         goto __exit_init_plasma;
     }
 
@@ -487,9 +597,9 @@ void exitPlasma(void) {
     // closes the screen and frees both screen bitmaps
     closeDoubleBuffer(&ctx.db);
 
-    if (ctx.smallBitmap) {
-        FreeBitMap(ctx.smallBitmap);
-        ctx.smallBitmap = NULL;
+    if (ctx.chunkyFull) {
+        FreeVec(ctx.chunkyFull);
+        ctx.chunkyFull = NULL;
     }
 
     // Distance tables (see initPlasma for sizes and purpose)
