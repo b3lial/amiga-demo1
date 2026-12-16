@@ -36,7 +36,7 @@ Calculated target buffer plane size: 7168
 Trying to load color table img/dawn_224_224_8.CMAP
 Read 512 bytes into color table buffer
 Create screen
-doublebuffer: AvailMem CHIP=1365104 FAST=132052232 ANY=133417336
+doublebuffer: AvailMem CHIP=1365104 FAST=132049872 ANY=133414976
 Double buffer opened
 initStars with numStars==70
 
@@ -45,46 +45,47 @@ Mouse click detected
 
 
 == initRotatingCube() ==
-doublebuffer: AvailMem CHIP=1236192 FAST=126270808 ANY=127507000
+doublebuffer: AvailMem CHIP=1236192 FAST=126272672 ANY=127508864
 Double buffer opened
 Mouse click detected
 
 
 == initPlasma() ==
-doublebuffer: AvailMem CHIP=1351216 FAST=129636912 ANY=130988128
+doublebuffer: AvailMem CHIP=1351216 FAST=129633520 ANY=130984736
 Double buffer opened
 Plasma effect initialized with rainbow palette
 
 == exitRotatingCube() ==
 Freeing ray direction array
-plasma diag: frame 52 window 3 s renderSecs 1 flips 319
-plasma diag: safeBlocked 77 dispBlocked 0 csbRetries 0 compute 1020ms expand 0ms c2p 1040ms
-plasma diag: frame 102 window 2 s renderSecs 2 flips 369
-plasma diag: safeBlocked 127 dispBlocked 0 csbRetries 0 compute 1000ms expand 0ms c2p 1000ms
-plasma diag: frame 152 window 2 s renderSecs 1 flips 419
-plasma diag: safeBlocked 177 dispBlocked 0 csbRetries 0 compute 1000ms expand 0ms c2p 1000ms
-plasma diag: frame 202 window 2 s renderSecs 1 flips 469
-plasma diag: safeBlocked 227 dispBlocked 0 csbRetries 0 compute 1000ms expand 0ms c2p 1000ms
-plasma diag: frame 252 window 2 s renderSecs 1 flips 519
-plasma diag: safeBlocked 277 dispBlocked 0 csbRetries 0 compute 1000ms expand 0ms c2p 1000ms
-plasma diag: frame 302 window 2 s renderSecs 1 flips 569
-plasma diag: safeBlocked 327 dispBlocked 0 csbRetries 0 compute 1000ms expand 0ms c2p 1000ms
-plasma diag: frame 352 window 2 s renderSecs 1 flips 619
-plasma diag: safeBlocked 377 dispBlocked 0 csbRetries 0 compute 1000ms expand 0ms c2p 1000ms
-plasma diag: frame 402 window 2 s renderSecs 1 flips 669
-plasma diag: safeBlocked 427 dispBlocked 0 csbRetries 0 compute 1000ms expand 0ms c2p 1000ms
-plasma diag: frame 452 window 2 s renderSecs 2 flips 719
-plasma diag: safeBlocked 477 dispBlocked 0 csbRetries 0 compute 1000ms expand 0ms c2p 1000ms
-plasma diag: frame 502 window 3 s renderSecs 1 flips 769
-plasma diag: safeBlocked 527 dispBlocked 0 csbRetries 0 compute 1000ms expand 0ms c2p 1000ms
-plasma diag: frame 552 window 2 s renderSecs 1 flips 819
-plasma diag: safeBlocked 577 dispBlocked 0 csbRetries 0 compute 1000ms expand 0ms c2p 1000ms
-plasma diag: frame 602 window 2 s renderSecs 1 flips 869
-plasma diag: safeBlocked 627 dispBlocked 0 csbRetries 0 compute 1000ms expand 0ms c2p 1000ms
-plasma diag: frame 652 window 2 s renderSecs 1 flips 919
-plasma diag: safeBlocked 677 dispBlocked 0 csbRetries 0 compute 1000ms expand 0ms c2p 1000ms
-plasma diag: frame 702 window 2 s renderSecs 2 flips 969
-plasma diag: safeBlocked 727 dispBlocked 0 csbRetries 0 compute 1000ms expand 0ms c2p 1000ms
+plasma diag: tickcheck 200 ms = 9 ticks
+plasma diag: frame 52 window 2 s renderSecs 2 flips 409
+plasma diag: safeBlocked 185 dispBlocked 0 csbRetries 0 compute 1000ms expand 0ms c2p 1040ms
+plasma diag: frame 102 window 2 s renderSecs 0 flips 459
+plasma diag: safeBlocked 235 dispBlocked 0 csbRetries 0 compute 1000ms expand 0ms c2p 1000ms
+plasma diag: frame 152 window 2 s renderSecs 2 flips 509
+plasma diag: safeBlocked 285 dispBlocked 0 csbRetries 0 compute 1000ms expand 0ms c2p 1000ms
+plasma diag: frame 202 window 2 s renderSecs 0 flips 559
+plasma diag: safeBlocked 335 dispBlocked 0 csbRetries 0 compute 1000ms expand 0ms c2p 1000ms
+plasma diag: frame 252 window 2 s renderSecs 2 flips 609
+plasma diag: safeBlocked 385 dispBlocked 0 csbRetries 0 compute 980ms expand 0ms c2p 1000ms
+plasma diag: frame 302 window 3 s renderSecs 2 flips 659
+plasma diag: safeBlocked 435 dispBlocked 0 csbRetries 0 compute 1000ms expand 0ms c2p 1000ms
+plasma diag: frame 352 window 2 s renderSecs 0 flips 709
+plasma diag: safeBlocked 485 dispBlocked 0 csbRetries 0 compute 1000ms expand 0ms c2p 1000ms
+plasma diag: frame 402 window 2 s renderSecs 2 flips 759
+plasma diag: safeBlocked 535 dispBlocked 0 csbRetries 0 compute 1000ms expand 0ms c2p 1000ms
+plasma diag: frame 452 window 2 s renderSecs 0 flips 809
+plasma diag: safeBlocked 585 dispBlocked 0 csbRetries 0 compute 1000ms expand 0ms c2p 1000ms
+plasma diag: frame 502 window 2 s renderSecs 2 flips 859
+plasma diag: safeBlocked 635 dispBlocked 0 csbRetries 0 compute 1000ms expand 0ms c2p 1000ms
+plasma diag: frame 552 window 2 s renderSecs 1 flips 909
+plasma diag: safeBlocked 685 dispBlocked 0 csbRetries 0 compute 1000ms expand 0ms c2p 1000ms
+plasma diag: frame 602 window 2 s renderSecs 1 flips 959
+plasma diag: safeBlocked 734 dispBlocked 0 csbRetries 0 compute 980ms expand 0ms c2p 1000ms
+plasma diag: frame 652 window 2 s renderSecs 1 flips 1009
+plasma diag: safeBlocked 784 dispBlocked 0 csbRetries 0 compute 1000ms expand 0ms c2p 1000ms
+plasma diag: frame 702 window 2 s renderSecs 1 flips 1059
+plasma diag: safeBlocked 834 dispBlocked 0 csbRetries 0 compute 1000ms expand 0ms c2p 1000ms
 Mouse click detected
 
 == exitPlasma() ==

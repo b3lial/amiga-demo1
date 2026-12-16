@@ -44,19 +44,32 @@ Python PoC within <= 6 palette levels for the first ~600 frames, <= 10 at
 t=2000 due to accumulated rounding of the phase constants - inherent to the
 integer port, not a bug).
 
-Performance finding (2026-12, on the TF060): the effect ran at ~10 fps.
-Instrumentation (vsync-tick clock from CIA A TOD, 50 Hz) attributed ~80 ms
-per frame to `BitMapScale()` + `WaitBlit()` (chip->chip 2x planar scale),
-while computePlasma was ~10 ms and c2p ~0. Fix: drop the blitter scaling
-entirely - duplicate pixels 2x in the chunky domain on the CPU (~1 ms) and
-run the c2p straight into the full size destination bitmap. `smallBitmap`,
-`BitMapScale` and `WaitBlit` are gone from plasma.c. Lesson: never assume
-graphics.library's BitMapScale is fast for planar 2x - measure first.
+Performance findings (2026-12, emulated 030 at high frequency):
+- The effect first ran at ~10 fps. Vsyc-tick instrumentation (CIA A TOD, 50 Hz)
+  attributed ~80 ms/frame to `BitMapScale()` X2/Y2 (chip->chip planar scale);
+  c2p'ing at full 320x256 instead cost ~20 ms/frame of CPU chip writes.
+  Current pipeline: c2p at half resolution + `BitMapScale` with Y factor only
+  (row duplication), measured per phase by the diag ticks. Lesson: never
+  assume graphics.library's BitMapScale is fast for planar scaling - measure.
+- Stutter bug (diagnosed jointly with Claude Code): deriving the Lissajous
+  center from the 0..51 sine table (`cx = sinTable[idx] * W / 51`) quantized
+  it to 52 positions, i.e. ~3.1 px jumps every few frames; the term-5 rings
+  jumped with it and the motion read as stutter while the display cadence was
+  even. Fixed with dedicated full-resolution `centerXTable`/`centerYTable`
+  (0..160 / 0..128) in plasma_tables.h. Lesson: check the RESOLUTION of every
+  derived quantity, not only its range - a 51-level source table cannot
+  produce 160-level motion.
 
-Temporary diagnostics still in the tree (remove once 50 fps is confirmed):
-plasma.c diag block + getVblankTicks(), dbDiag counters in doublebuffer.c/h.
-Note: writeLogFS() had an unbounded vsprintf into a 120-byte buffer (latent
-crash); now uses vsnprintf - keep that fix.
+Diagnostics removed again (2026-12) after the investigation concluded:
+no diag block, no tick clock, no dbDiag counters. 25 fps on the emulated
+030 was accepted; further fps cuts would need inner-loop/c2p rework that
+was deemed not worth it. Note: writeLogFS() had an unbounded vsprintf into
+a 120-byte buffer (latent crash); now uses vsnprintf - keep that fix.
+
+Memory policy: the plasma must also run without fast RAM. All table buffers
+(radial, bigDist, chunkyFull, ~280 KB) go through allocTable(), which
+prefers MEMF_FAST and falls back to MEMF_ANY (chip) with a log line; no
+hardcoded fast-RAM dependencies anywhere in plasma.c.
 
 Design that was implemented:
 

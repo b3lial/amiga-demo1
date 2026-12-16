@@ -79,21 +79,4 @@ void dbFlip(struct DoubleBuffer *db);
 #define DB_FRONT_RP(db)     (&(db)->rastPorts[(db)->backIndex ^ 1])
 #define DB_VIEWPORT(db)     (&(db)->screen->ViewPort)
 
-/*
- * TEMPORARY DIAGNOSTIC (plasma flicker investigation, remove afterwards).
- * The plasma runs at ~10 fps instead of the expected 50 fps (PAL vblank
- * pacing), i.e. ~100 ms are spent per frame somewhere. These counters say
- * WHERE: whether the safe/disp message waits actually block, how often the
- * ChangeScreenBuffer retry loop burns a WaitTOF, and how many flips happen.
- * Evaluated together with the render-time accounting in plasma.c.
- */
-struct DoubleBufferDiag {
-    ULONG flipCalls;         // dbFlip() invocations
-    ULONG safeWaitBlocked;   // dbWaitBackBuffer() had to wait for a message
-    ULONG dispWaitBlocked;   // dbFlip() had to wait for the disp message
-    ULONG csbRetries;        // WaitTOF() retries inside the ChangeScreenBuffer loop
-};
-
-extern struct DoubleBufferDiag dbDiag;
-
 #endif

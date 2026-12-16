@@ -7,10 +7,9 @@
  * chunky -> planar by the c2p asm straight into the full size screen bitmap
  * of the double buffer.
  *
- * (The original plan scaled planar 160x128 -> 320x256 with BitMapScale(); on
- * real hardware that chip->chip 2x blit measured ~80 ms/frame - diagnostics
- * of 2026-12 - and throttled the effect to 10 fps. The CPU-side chunky
- * duplication costs ~1 ms, so the blitter is gone entirely.)
+ * (History, diagnostics 2026-12: BitMapScale X2/Y2 chip->chip cost ~80 ms/frame,
+ * and a Y-only BitMapScale silently wrote only half the width - see renderFrame.
+ * The CPU expansion plus full-size c2p is the known-good pipeline.)
  *
  * ============================================================================
  * HOW A PIXEL VALUE IS COMPUTED (the whole effect in one formula)
@@ -119,7 +118,6 @@
 #include "plasma_tables.h"
 #include "fsmstates.h"
 #include "utils/utils.h"
-#include "utils/timecontroller.h"
 #include "gfx/graphicscontroller.h"
 #include "gfx/chunkyconverter.h"
 #include "gfx/doublebuffer.h"
@@ -288,17 +286,19 @@ static void computePlasma(void) {
         ctx.diagTerm[x] = PLASMA_SIN((UWORD)(x * PLASMA_PHASE_C + phaseM));
     }
 
-    // Lissajous center: two sine lookups with different speeds, so the center
+    // Lissajous center: two table lookups with different speeds, so the center
     // wanders through slowly overlapping loops (~2 min until the combined path
-    // repeats). The table stores (sin+1)*25.5 in 0..51, so
-    //     table * W / 51  ==  W/2 + W/2*sin(...)   (Python's formula)
-    // spans exactly 0..W resp. 0..H. Deliberate deviation from the PoC: the
-    // center is quantized to whole pixels (invisible, and it keeps the
-    // bigDist window indexing exact). One division per frame - negligible.
-    cx = (UWORD)(PLASMA_SIN((UWORD)(ctx.frame * PLASMA_CX_SPEED))
-                 * PLASMA_CHUNKY_WIDTH / PLASMA_SINE_TABLE_MAX);
-    cy = (UWORD)(PLASMA_SIN((UWORD)(ctx.frame * PLASMA_CY_SPEED))
-                 * PLASMA_CHUNKY_HEIGHT / PLASMA_SINE_TABLE_MAX);
+    // repeats). The tables are at FULL pixel resolution (~1 px steps). The
+    // first port derived cx/cy from the 0..51 sine table instead:
+    //     cx = sinTable[idx] * W / 51
+    // is algebraically right but quantizes the center to 52 positions, i.e.
+    // ~3.1 px (~2.5 px for cy) jumps every few frames - the table value only
+    // changes ~0.2 levels per frame. The term-5 rings jumped with it and the
+    // motion read as stutter. See generate_center_tables() in the generator.
+    // Values stay inside the bigDist window (cols 0..319, rows 0..255) by
+    // construction, so the window indexing needs no changes.
+    cx = centerXTable[(UWORD)(ctx.frame * PLASMA_CX_SPEED) >> 6];
+    cy = centerYTable[(UWORD)(ctx.frame * PLASMA_CY_SPEED) >> 6];
 
     // Inner loop: 2 array loads, 2 sine lookups, 4 additions per pixel.
     // The five UBYTE terms sum to exactly 0..255 = the palette index.
@@ -327,52 +327,23 @@ static void computePlasma(void) {
 }
 
 //----------------------------------------
-// TEMPORARY DIAGNOSTIC (flicker/slowdown investigation, remove afterwards).
-// Millisecond-scale clock: the CIA A time-of-day counter is a 24-bit binary
-// counter clocked with the 50 Hz PAL vsync tick (Amiga Hardware Reference,
-// CIA appendix: todlo=$BFE801, todmid=$BFE901, todhi=$BFEA01; CIA A lives on
-// the odd byte lane, hence UBYTE reads; read order hi->mid->lo latches the
-// value). One tick = 20 ms; the 24-bit counter wraps after ~3.9 days.
-static ULONG getVblankTicks(void) {
-    volatile UBYTE *todhi  = (volatile UBYTE *)0xBFEA01;
-    volatile UBYTE *todmid = (volatile UBYTE *)0xBFE901;
-    volatile UBYTE *todlo  = (volatile UBYTE *)0xBFE801;
-    ULONG hi  = *todhi;   // reading hi latches mid and lo
-    ULONG mid = *todmid;
-    ULONG lo  = *todlo;
-    return (hi << 16) | (mid << 8) | lo;
-}
-
-// TEMPORARY DIAGNOSTIC accumulators: vsync ticks spent per renderFrame phase
-// in the current 50-frame window (summed per-call deltas; a call spanning n
-// ticks contributes n, so the sums attribute the window's ticks to phases).
-static ULONG diagTickCompute = 0;
-static ULONG diagTickExpand  = 0;
-static ULONG diagTickC2p     = 0;
-
 //----------------------------------------
-// chunky (fast RAM, half res) -> 2x expand (fast RAM, CPU) -> c2p into the
+// chunky (fast RAM or chip, half res) -> 2x expand -> c2p straight into the
 // full size destination bitmap.
 //
-// The original plan scaled planar 160x128 -> 320x256 with BitMapScale(); on
-// real hardware that chip->chip 2x blit measured ~80 ms/frame (diagnostics,
-// 2026-12) and throttled the whole effect to 10 fps. Duplicating pixels in
-// the chunky domain instead costs ~1 ms of CPU, and the c2p then converts
-// straight into the full size destination - one less chip RAM round trip and
-// no blitter at all.
+// History (diagnostics 2026-12): BitMapScale X2/Y2 chip->chip measured
+// ~80 ms/frame; a Y-only BitMapScale silently wrote only half the width
+// (BitMapScale's output is src * XDest/XSrc * YDest/YSrc, so XDestFactor=1
+// left the right half of the destination untouched -> palette 0 = red).
+// The CPU-side chunky duplication plus a full-size c2p is the known-good
+// pipeline. On the emulated 030 it renders in ~40 ms/frame (~25 fps);
+// that rate was accepted - the content and motion are what matter.
 static void renderFrame(struct BitMap *destination) {
     struct c2pStruct c2p;
     UWORD y;
     UWORD x;
-    ULONG t0;   // TEMPORARY DIAGNOSTIC
-    ULONG t1;
-    ULONG t2;
-    ULONG t3;
 
-    t0 = getVblankTicks();
     computePlasma();
-    t1 = getVblankTicks();
-    diagTickCompute += (t1 - t0) & 0xFFFFFF;
 
     // 2x nearest neighbour expansion, row pairs duplicated byte-wise
     for (y = 0; y < PLASMA_CHUNKY_HEIGHT; y++) {
@@ -387,8 +358,6 @@ static void renderFrame(struct BitMap *destination) {
             dst1[2 * x + 1] = v;
         }
     }
-    t2 = getVblankTicks();
-    diagTickExpand += (t2 - t1) & 0xFFFFFF;
 
     // chunky -> planar straight into the (full size) destination bitmap
     c2p.bmap = destination;
@@ -398,8 +367,6 @@ static void renderFrame(struct BitMap *destination) {
     c2p.height = PLASMA_SCREEN_HEIGHT;
     c2p.chunkybuffer = ctx.chunkyFull;
     ChunkyToPlanarAsm(&c2p);
-    t3 = getVblankTicks();
-    diagTickC2p += (t3 - t2) & 0xFFFFFF;
 
     ctx.frame++;
 }
@@ -417,63 +384,8 @@ UWORD fsmPlasma(void) {
         case PLASMA_ANIMATE:
             // draw into the buffer that is no longer displayed, then page flip
             dbWaitBackBuffer(&ctx.db);
-
-            // TEMPORARY DIAGNOSTIC (remove after the flicker investigation):
-            // logs the real on-machine update rate. The video analysis claimed
-            // ~10 distinct frames/s; PAL vblank pacing should give 50. The two
-            // timestamps per line differ by the seconds spent for 50 rendered
-            // frames: ~1 s => 50 fps (video/recorder artifact), ~5 s => 10 fps
-            // (the demo itself is slow, and then we split wait vs render time
-            // next). Read it with:  type ram:starlight-demo.log
-            //
-            // Second window (confirmed 10 fps): attribute the ~80 ms/frame.
-            //  - renderSecs: seconds spent inside renderFrame() in this window
-            //    (sum of per-frame getSystemTime() deltas; ~1 s resolution, so
-            //    over a 50-frame window it approximates the render total).
-            //    renderSecs ~= window seconds  => renderFrame is the eater.
-            //    renderSecs ~= 0               => the waits/flip are the eater.
-            //  - dbDiag.*: blocking waits and ChangeScreenBuffer retries.
-            //    csbRetries ~ 200 per 50 flips => the retry loop burns the time.
-            //    safeWaitBlocked/dispWaitBlocked ~ 50 per window => one blocking
-            //    vblank wait per phase per frame (normal); ~150+ => extra vblanks.
-            {
-                static UWORD diagFrames = 0;
-                static ULONG diagRenderSecs = 0;
-                static ULONG diagWindowStart = 0;
-                ULONG tA;
-                ULONG tB;
-                ULONG tNow;
-
-                tA = getSystemTime();
-                renderFrame(DB_BACK_BITMAP(&ctx.db));
-                tB = getSystemTime();
-                diagRenderSecs += tB - tA;
-                dbFlip(&ctx.db);
-
-                tNow = getSystemTime();
-                if (diagFrames == 0) {
-                    diagWindowStart = tNow;
-                }
-                if (diagFrames > 0 && (diagFrames % 50) == 0) {
-                    // Split over two lines: writeLogFS() formats into a fixed
-                    // 120-byte buffer (DEMO_STR_MAX), one long line used to
-                    // overflow it and crash the demo.
-                    writeLogFS("plasma diag: frame %lu window %lu s renderSecs %lu flips %lu\n",
-                               (ULONG)ctx.frame, tNow - diagWindowStart, diagRenderSecs,
-                               dbDiag.flipCalls);
-                    writeLogFS("plasma diag: safeBlocked %lu dispBlocked %lu csbRetries %lu "
-                               "compute %lums expand %lums c2p %lums\n",
-                               dbDiag.safeWaitBlocked, dbDiag.dispWaitBlocked,
-                               dbDiag.csbRetries, diagTickCompute * 20,
-                               diagTickExpand * 20, diagTickC2p * 20);
-                    diagWindowStart = tNow;
-                    diagRenderSecs = 0;
-                    diagTickCompute = 0;   // TEMPORARY DIAGNOSTIC
-                    diagTickExpand = 0;
-                    diagTickC2p = 0;
-                }
-                diagFrames++;
-            }
+            renderFrame(DB_BACK_BITMAP(&ctx.db));
+            dbFlip(&ctx.db);
             break;
         case PLASMA_EXIT:
             return FSM_PLASMA_FINISHED;
@@ -482,6 +394,27 @@ UWORD fsmPlasma(void) {
     return FSM_PLASMA;
 }
 
+//----------------------------------------
+/**
+ * @brief Allocate a zeroed table buffer, preferring fast RAM.
+ *
+ * The effect also has to run on machines without fast RAM (stock A500/A1200
+ * without accelerator), so a MEMF_FAST failure falls back to MEMF_ANY (chip).
+ * Everything still works there, just slower: chip RAM costs wait states on
+ * every table access. ~280 KB total (radial 40 KB + bigDist 160 KB +
+ * chunkyFull 80 KB); on chip-only machines that competes with the screen
+ * buffers, so initPlasma() may still fail there on very small configurations.
+ */
+static void *allocTable(ULONG size) {
+    void *p = AllocVec(size, MEMF_FAST | MEMF_CLEAR);
+    if (!p) {
+        writeLogFS("plasma: no fast RAM for %lu bytes, using chip\n", size);
+        p = AllocVec(size, MEMF_ANY | MEMF_CLEAR);
+    }
+    return p;
+}
+
+//----------------------------------------
 UWORD initPlasma(void) {
     struct DoubleBufferConfig cfg;
     UWORD i;
@@ -502,27 +435,24 @@ UWORD initPlasma(void) {
     }
 
     // Full size chunky buffer in fast RAM: 2x expansion target that the c2p
-    // converts straight into the full size destination bitmap (no blitter
-    // scaling - see renderFrame)
-    ctx.chunkyFull = AllocVec(PLASMA_SCREEN_WIDTH * PLASMA_SCREEN_HEIGHT, MEMF_FAST | MEMF_CLEAR);
+    // converts straight into the full size destination bitmap (see renderFrame)
+    ctx.chunkyFull = allocTable(PLASMA_SCREEN_WIDTH * PLASMA_SCREEN_HEIGHT);
     if (!ctx.chunkyFull) {
         writeLog("Error: Could not allocate plasma full chunky buffer\n");
         goto __exit_init_plasma;
     }
 
-    // Distance tables (~201 KB total) in fast RAM: built once here, read every
-    // frame by the render loop. radial = 160*128 UWORDs (40 KB), bigDist =
-    // 320*256 UWORDs (160 KB, twice the screen in each dimension so the
-    // moving-center window can slide over it).
-    ctx.radial = AllocVec(PLASMA_CHUNKY_WIDTH * PLASMA_CHUNKY_HEIGHT * sizeof(UWORD),
-                          MEMF_FAST | MEMF_CLEAR);
+    // Distance tables: built once here, read every frame by the render loop.
+    // radial = 160*128 UWORDs (40 KB), bigDist = 320*256 UWORDs (160 KB, twice
+    // the screen in each dimension so the moving-center window can slide over
+    // it). allocTable() prefers fast RAM and falls back to chip.
+    ctx.radial = allocTable(PLASMA_CHUNKY_WIDTH * PLASMA_CHUNKY_HEIGHT * sizeof(UWORD));
     if (!ctx.radial) {
         writeLog("Error: Could not allocate plasma radial table\n");
         goto __exit_init_plasma;
     }
 
-    ctx.bigDist = AllocVec(4 * PLASMA_CHUNKY_WIDTH * PLASMA_CHUNKY_HEIGHT * sizeof(UWORD),
-                           MEMF_FAST | MEMF_CLEAR);
+    ctx.bigDist = allocTable(4 * PLASMA_CHUNKY_WIDTH * PLASMA_CHUNKY_HEIGHT * sizeof(UWORD));
     if (!ctx.bigDist) {
         writeLog("Error: Could not allocate plasma bigDist table\n");
         goto __exit_init_plasma;

@@ -73,6 +73,11 @@ RAD_CY = 0.007
 # Table scaling: five terms of 0..PLASMA_SINE_TABLE_MAX must sum to 0..255
 SINE_TABLE_MAX = 51  # round((1 + 1) * 25.5); entries = round((sin+1) * 25.5)
 
+# Half resolution render size; MUST match PLASMA_CHUNKY_WIDTH/HEIGHT in
+# src/effects/plasma.h (the center tables below are sized from it)
+CHUNKY_WIDTH = 160
+CHUNKY_HEIGHT = 128
+
 
 def nearest_round(v):
     """Round to nearest integer (away from zero on .5), deterministic.
@@ -96,6 +101,26 @@ def generate_sine_table():
         angle = 2.0 * math.pi * i / SINE_TABLE_SIZE
         values.append(nearest_round((math.sin(angle) + 1.0) * 25.5))
     return values
+
+
+def generate_center_tables():
+    """Full pixel resolution Lissajous center paths, 0..W / 0..H.
+
+    The first port derived cx/cy from the 0..51 sine table:
+        cx = sinTable[idx] * W / 51
+    which is algebraically right but quantizes the center to 52 positions,
+    i.e. ~3 px jumps every few frames (the table value changes only ~0.2
+    levels per frame). The rings of term 5 jumped with it and the motion
+    read as stutter. These tables map the phase index directly to whole
+    pixel coordinates (~1 px steps), like the PoC's continuous sine.
+    """
+    cx = [nearest_round(CHUNKY_WIDTH / 2 + CHUNKY_WIDTH / 2 *
+                        math.sin(2 * math.pi * i / SINE_TABLE_SIZE))
+          for i in range(SINE_TABLE_SIZE)]
+    cy = [nearest_round(CHUNKY_HEIGHT / 2 + CHUNKY_HEIGHT / 2 *
+                        math.sin(2 * math.pi * i / SINE_TABLE_SIZE))
+          for i in range(SINE_TABLE_SIZE)]
+    return cx, cy
 
 
 def format_table(values, per_line=16):
@@ -180,6 +205,28 @@ def generate_header():
     out.append(" */")
     out.append("static const UBYTE sinTable[PLASMA_SINE_TABLE_SIZE] = {")
     out.append(format_table(table))
+    out.append("};")
+    out.append("")
+
+    # --- Lissajous center tables (full pixel resolution) ---
+    cx_tab, cy_tab = generate_center_tables()
+    out.append("/**")
+    out.append(" * @brief Lissajous center path x, 0..%d in %d UBYTE entries."
+               % (CHUNKY_WIDTH, SINE_TABLE_SIZE))
+    out.append(" *")
+    out.append(" * Entry i = round(W/2 + W/2*sin(2*pi*i/%d)), i.e. the PoC's" % SINE_TABLE_SIZE)
+    out.append(" * cx = W/2 + W/2*sin(...) at whole pixel resolution (~1 px steps).")
+    out.append(" * Deriving cx from sinTable instead quantized it to 52 positions")
+    out.append(" * (~3 px jumps every few frames) - see generate_center_tables().")
+    out.append(" */")
+    out.append("static const UBYTE centerXTable[PLASMA_SINE_TABLE_SIZE] = {")
+    out.append(format_table(cx_tab))
+    out.append("};")
+    out.append("")
+    out.append("/** @brief Lissajous center path y, 0..%d, same scheme as centerXTable. */"
+               % CHUNKY_HEIGHT)
+    out.append("static const UBYTE centerYTable[PLASMA_SINE_TABLE_SIZE] = {")
+    out.append(format_table(cy_tab))
     out.append("};")
     out.append("")
     out.append("/**")
