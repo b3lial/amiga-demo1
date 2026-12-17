@@ -66,10 +66,16 @@ no diag block, no tick clock, no dbDiag counters. 25 fps on the emulated
 was deemed not worth it. Note: writeLogFS() had an unbounded vsprintf into
 a 120-byte buffer (latent crash); now uses vsnprintf - keep that fix.
 
-Memory policy: the plasma must also run without fast RAM. All table buffers
-(radial, bigDist, chunkyFull, ~280 KB) go through allocTable(), which
-prefers MEMF_FAST and falls back to MEMF_ANY (chip) with a log line; no
-hardcoded fast-RAM dependencies anywhere in plasma.c.
+Memory policy: the demo must also run without fast RAM. plasma.c (all table
+buffers) and gfx/rotation.c (all engine buffers) allocate with
+MEMF_ANY | MEMF_CLEAR: per the exec docs, Exec allocates fast RAM while
+available and falls back to chip otherwise - no allocTable()/MEMF_FAST
+helper needed (that was redundant with MEMF_ANY's documented preference).
+On chip-only machines the buffers compete with the screen memory, so very
+small configurations may still fail init gracefully.
+zoom.c and rotatingcube.c were converted the same way (2026-12): the only
+MEMF_FAST left in src/ is the AvailMem(MEMF_FAST) query in doublebuffer.c,
+which is a legitimate memory-availability log, not an allocation.
 
 Design that was implemented:
 

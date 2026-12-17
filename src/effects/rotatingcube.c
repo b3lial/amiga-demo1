@@ -341,7 +341,7 @@ BOOL prepareRaytracing(void) {
     // Allocate chunky buffers for each rotation step
     for (i = 0; i < ROTATION_STEPS; i++) {
         ULONG bufferSize = (ULONG)CUBE_INNER_WIDTH * CUBE_INNER_HEIGHT;
-        ctx.rotationBuffers[i] = AllocVec(bufferSize, MEMF_FAST | MEMF_CLEAR);
+        ctx.rotationBuffers[i] = AllocVec(bufferSize, MEMF_ANY | MEMF_CLEAR);
         if (!ctx.rotationBuffers[i]) {
             return FALSE;
         }
@@ -350,7 +350,7 @@ BOOL prepareRaytracing(void) {
     // Allocate silhouette chunky buffers (one per rotation step)
     for (i = 0; i < ROTATION_STEPS; i++) {
         ULONG bufferSize = (ULONG)CUBE_INNER_WIDTH * CUBE_INNER_HEIGHT;
-        ctx.silhouetteBuffers[i] = AllocVec(bufferSize, MEMF_FAST | MEMF_CLEAR);
+        ctx.silhouetteBuffers[i] = AllocVec(bufferSize, MEMF_ANY | MEMF_CLEAR);
         if (!ctx.silhouetteBuffers[i]) {
             return FALSE;
         }

@@ -86,8 +86,9 @@
  *
  * is just "the distance-from-origin table, evaluated at offset (-cx, -cy)".
  * So bigDist[][] is built ONCE at init for every offset in the reachable
- * range dx in [-160,159], dy in [-128,127] (320 x 256 UWORDs = 160 KB fast
- * RAM), and per frame the moving center only slides a window over it:
+ * range dx in [-160,159], dy in [-128,127] (320 x 256 UWORDs = 160 KB,
+ * fast RAM while available, chip otherwise), and per frame the moving
+ * center only slides a window over it:
  *
  *     dist(x-cx, y-cy)  ==  bigDist[(y-cy)+128][(x-cx)+160]
  *
@@ -126,8 +127,8 @@ struct PlasmaContext {
     enum PlasmaState state;
     struct DoubleBuffer db;
     ULONG colorTable32[COLORMAP32_LONG_SIZE(PLASMA_SCREEN_COLORS)];
-    UBYTE *chunkyBuffer;          // half resolution plasma (compute domain), fast RAM
-    UBYTE *chunkyFull;            // full size 2x chunky expansion, fast RAM (c2p source)
+    UBYTE *chunkyBuffer;          // half resolution plasma (compute domain), MEMF_ANY
+    UBYTE *chunkyFull;            // full size 2x chunky expansion, MEMF_ANY (c2p source)
     UWORD frame;
 
     // Per-frame sine term tables, rebuilt in computePlasma() (UBYTE 0..51 each,
@@ -395,26 +396,6 @@ UWORD fsmPlasma(void) {
 }
 
 //----------------------------------------
-/**
- * @brief Allocate a zeroed table buffer, preferring fast RAM.
- *
- * The effect also has to run on machines without fast RAM (stock A500/A1200
- * without accelerator), so a MEMF_FAST failure falls back to MEMF_ANY (chip).
- * Everything still works there, just slower: chip RAM costs wait states on
- * every table access. ~280 KB total (radial 40 KB + bigDist 160 KB +
- * chunkyFull 80 KB); on chip-only machines that competes with the screen
- * buffers, so initPlasma() may still fail there on very small configurations.
- */
-static void *allocTable(ULONG size) {
-    void *p = AllocVec(size, MEMF_FAST | MEMF_CLEAR);
-    if (!p) {
-        writeLogFS("plasma: no fast RAM for %lu bytes, using chip\n", size);
-        p = AllocVec(size, MEMF_ANY | MEMF_CLEAR);
-    }
-    return p;
-}
-
-//----------------------------------------
 UWORD initPlasma(void) {
     struct DoubleBufferConfig cfg;
     UWORD i;
@@ -427,16 +408,18 @@ UWORD initPlasma(void) {
     UBYTE b;
     writeLog("\n\n== initPlasma() ==\n");
 
-    // Half resolution chunky buffer in fast RAM (CPU renders here)
+    // Half resolution chunky buffer (CPU renders here), MEMF_ANY
     ctx.chunkyBuffer = AllocVec(PLASMA_CHUNKY_WIDTH * PLASMA_CHUNKY_HEIGHT, MEMF_ANY | MEMF_CLEAR);
     if (!ctx.chunkyBuffer) {
         writeLog("Error: Could not allocate plasma chunky buffer\n");
         goto __exit_init_plasma;
     }
 
-    // Full size chunky buffer in fast RAM: 2x expansion target that the c2p
-    // converts straight into the full size destination bitmap (see renderFrame)
-    ctx.chunkyFull = allocTable(PLASMA_SCREEN_WIDTH * PLASMA_SCREEN_HEIGHT);
+    // Full size chunky buffer: 2x expansion target that the c2p converts
+    // straight into the full size destination bitmap (see renderFrame).
+    // MEMF_ANY: Exec allocates fast RAM while available and falls back to
+    // chip, so the effect also runs on machines without fast RAM.
+    ctx.chunkyFull = AllocVec(PLASMA_SCREEN_WIDTH * PLASMA_SCREEN_HEIGHT, MEMF_ANY | MEMF_CLEAR);
     if (!ctx.chunkyFull) {
         writeLog("Error: Could not allocate plasma full chunky buffer\n");
         goto __exit_init_plasma;
@@ -445,14 +428,18 @@ UWORD initPlasma(void) {
     // Distance tables: built once here, read every frame by the render loop.
     // radial = 160*128 UWORDs (40 KB), bigDist = 320*256 UWORDs (160 KB, twice
     // the screen in each dimension so the moving-center window can slide over
-    // it). allocTable() prefers fast RAM and falls back to chip.
-    ctx.radial = allocTable(PLASMA_CHUNKY_WIDTH * PLASMA_CHUNKY_HEIGHT * sizeof(UWORD));
+    // it). MEMF_ANY: fast RAM while available, chip otherwise (no hardcoded
+    // fast-RAM dependency); on chip-only machines ~280 KB competes with the
+    // screen buffers, so very small configurations may still fail here.
+    ctx.radial = AllocVec(PLASMA_CHUNKY_WIDTH * PLASMA_CHUNKY_HEIGHT * sizeof(UWORD),
+                          MEMF_ANY | MEMF_CLEAR);
     if (!ctx.radial) {
         writeLog("Error: Could not allocate plasma radial table\n");
         goto __exit_init_plasma;
     }
 
-    ctx.bigDist = allocTable(4 * PLASMA_CHUNKY_WIDTH * PLASMA_CHUNKY_HEIGHT * sizeof(UWORD));
+    ctx.bigDist = AllocVec(4 * PLASMA_CHUNKY_WIDTH * PLASMA_CHUNKY_HEIGHT * sizeof(UWORD),
+                           MEMF_ANY | MEMF_CLEAR);
     if (!ctx.bigDist) {
         writeLog("Error: Could not allocate plasma bigDist table\n");
         goto __exit_init_plasma;
