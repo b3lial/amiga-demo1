@@ -1,6 +1,45 @@
 /*
  * plasma.c - AGA plasma effect.
  *
+ * Algorithm:
+ * 
+ * a = 0.06   # Wellenlänge ~105 px
+ * k = 0.03
+ * b = 0.04   # Wellenlänge ~157 px
+ * j = 0.021
+ * c = 0.05
+ * m = 0.017
+ * d = 0.08   # feinere Ringe
+ * n = 0.045
+ * e = 0.06   # Ringe um das wandernde Zentrum
+ * p = 0.025
+ *
+ * def render(framebuffer, t):
+ *    """Render function called per frame. Modify the framebuffer here."""
+ *    global palette
+ *
+ *    # Wanderndes Zentrum: langsame Lissajous-Bahn, nur einmal pro Frame berechnen
+ *    cx = WIDTH / 2 + WIDTH / 2 * sine_table_lookup(t * 0.011)
+ *    cy = HEIGHT / 2 + HEIGHT / 2 * sine_table_lookup(t * 0.007)
+
+ *    for y in range(HEIGHT):
+ *        for x in range(WIDTH):
+ *           value = (
+ *                sine_table_lookup(x * a + t * k)
+ *                + sine_table_lookup(y * b + t * j)
+ *                + sine_table_lookup((x + y) * c + t * m)
+ *                + sine_table_lookup(math.sqrt(x * x + y * y) * d + t * n)
+ *            )
+
+ *            dist = math.sqrt((x - cx) ** 2 + (y - cy) ** 2)
+ *            value += sine_table_lookup(dist * e + t * p)
+ *
+ *            # Map plasma value (-5...+5) to palette index (0...255):
+ *            # +5 shifts range to 0...10, /10 normalizes to 0...1, *255 scales to palette range
+ *            # max/min clamp to valid index bounds
+ *            color_index = max(0, min(255, int((value + 5) / 10 * 255)))
+ *            framebuffer[y][x] = palette[color_index]
+ *           
  * Five summed sine terms with a wandering Lissajous center.
  * Rendered at half resolution (160x128), duplicated 2x in the chunky domain by the CPU, 
  * then converted chunky -> planar by the c2p asm straight into the full size screen bitmap
