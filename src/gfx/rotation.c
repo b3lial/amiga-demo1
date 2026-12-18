@@ -140,38 +140,38 @@ BOOL startRotationEngine(UBYTE rs, USHORT bw, USHORT bh) {
         return FALSE;
     }
 
-    ctx.y_mult_sin = AllocVec(sizeof(WORD) * MAX_BITMAP_HEIGHT, MEMF_FAST | MEMF_CLEAR);
+    ctx.y_mult_sin = AllocVec(sizeof(WORD) * MAX_BITMAP_HEIGHT, MEMF_ANY | MEMF_CLEAR);
     if (!ctx.y_mult_sin) {
         writeLog("Error: Could not allocate memory for y_mult_sin\n");
         goto _error_cleanup;
     }
 
-    ctx.y_mult_cos = AllocVec(sizeof(WORD) * MAX_BITMAP_HEIGHT, MEMF_FAST | MEMF_CLEAR);
+    ctx.y_mult_cos = AllocVec(sizeof(WORD) * MAX_BITMAP_HEIGHT, MEMF_ANY | MEMF_CLEAR);
     if (!ctx.y_mult_cos) {
         writeLog("Error: Could not allocate memory for y_mult_cos\n");
         goto _error_cleanup;
     }
 
-    ctx.x_mult_sin = AllocVec(sizeof(WORD) * MAX_BITMAP_WIDTH, MEMF_FAST | MEMF_CLEAR);
+    ctx.x_mult_sin = AllocVec(sizeof(WORD) * MAX_BITMAP_WIDTH, MEMF_ANY | MEMF_CLEAR);
     if (!ctx.x_mult_sin) {
         writeLog("Error: Could not allocate memory for x_mult_sin\n");
         goto _error_cleanup;
     }
 
-    ctx.x_mult_cos = AllocVec(sizeof(WORD) * MAX_BITMAP_WIDTH, MEMF_FAST | MEMF_CLEAR);
+    ctx.x_mult_cos = AllocVec(sizeof(WORD) * MAX_BITMAP_WIDTH, MEMF_ANY | MEMF_CLEAR);
     if (!ctx.x_mult_cos) {
         writeLog("Error: Could not allocate memory for x_mult_cos\n");
         goto _error_cleanup;
     }
 
-    ctx.srcBuffer = AllocVec(ctx.bitmapWidth * ctx.bitmapHeight, MEMF_FAST | MEMF_CLEAR);
+    ctx.srcBuffer = AllocVec(ctx.bitmapWidth * ctx.bitmapHeight, MEMF_ANY | MEMF_CLEAR);
     if (!ctx.srcBuffer) {
         writeLog("Error: Could not allocate memory for source chunky buffer\n");
         goto _error_cleanup;
     }
 
     for (i = 0; i < ctx.rotationSteps; i++) {
-        ctx.destBuffer[i] = AllocVec(ctx.bitmapWidth * ctx.bitmapHeight, MEMF_FAST | MEMF_CLEAR);
+        ctx.destBuffer[i] = AllocVec(ctx.bitmapWidth * ctx.bitmapHeight, MEMF_ANY | MEMF_CLEAR);
         if (!(ctx.destBuffer[i])) {
             writeLog("Error: Could not allocate memory for destination chunky buffer array\n");
             goto _error_cleanup;

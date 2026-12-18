@@ -1,0 +1,92 @@
+Starlight Demo Logfile
+== initTextScroller() ==
+
+Load space background bitmap and colors
+Trying to load blob img/space4_320_125_8.RAW
+Blob img/space4_320_125_8.RAW has file size 40000
+Calculated input file plane size: 5000
+Calculated target buffer plane size: 5000
+Space Bitmap: BytesPerRow: 40, Rows: 125, Flags: 0, pad: 0
+Allocated 3080  bytes for space bitmap color table
+Allocated 1024 bytes for 32 bit color table input file buffer
+Trying to load color table img/space3_320_148_8.CMAP
+Read 1024 bytes into color table buffer
+Loaded 32 bit color table
+Freeing 1024 bytes of 32 bit color table input file buffer
+Text BitMap: BytesPerRow: 48, Rows: 125, Flags: 0, pad: 0
+Trying to load color table img/charset_final.CMAP
+Read 16 bytes into color table buffer
+Create two screens
+initStars with numStars==50
+Load font bitmap and colors
+Trying to load blob img/charset_final.RAW
+Blob img/charset_final.RAW has file size 17280
+Calculated input file plane size: 5760
+Calculated target buffer plane size: 6400
+Font BitMap: BytesPerRow: 40, Rows: 160, Flags: 0, pad: 0
+Allocating scroll states and character background bitmaps
+Mouse click detected
+
+
+== initShowLogo() ==
+Trying to load blob img/dawn_224_224_8.RAW
+Blob img/dawn_224_224_8.RAW has file size 50176
+Calculated input file plane size: 6272
+Calculated target buffer plane size: 7168
+Trying to load color table img/dawn_224_224_8.CMAP
+Read 512 bytes into color table buffer
+Create screen
+doublebuffer: AvailMem CHIP=1365104 FAST=132049872 ANY=133414976
+Double buffer opened
+initStars with numStars==70
+
+== exitTextScroller() ==
+Mouse click detected
+
+
+== initRotatingCube() ==
+doublebuffer: AvailMem CHIP=1236192 FAST=126272672 ANY=127508864
+Double buffer opened
+Mouse click detected
+
+
+== initPlasma() ==
+doublebuffer: AvailMem CHIP=1351216 FAST=129633520 ANY=130984736
+Double buffer opened
+Plasma effect initialized with rainbow palette
+
+== exitRotatingCube() ==
+Freeing ray direction array
+plasma diag: tickcheck 200 ms = 9 ticks
+plasma diag: frame 52 window 2 s renderSecs 2 flips 409
+plasma diag: safeBlocked 185 dispBlocked 0 csbRetries 0 compute 1000ms expand 0ms c2p 1040ms
+plasma diag: frame 102 window 2 s renderSecs 0 flips 459
+plasma diag: safeBlocked 235 dispBlocked 0 csbRetries 0 compute 1000ms expand 0ms c2p 1000ms
+plasma diag: frame 152 window 2 s renderSecs 2 flips 509
+plasma diag: safeBlocked 285 dispBlocked 0 csbRetries 0 compute 1000ms expand 0ms c2p 1000ms
+plasma diag: frame 202 window 2 s renderSecs 0 flips 559
+plasma diag: safeBlocked 335 dispBlocked 0 csbRetries 0 compute 1000ms expand 0ms c2p 1000ms
+plasma diag: frame 252 window 2 s renderSecs 2 flips 609
+plasma diag: safeBlocked 385 dispBlocked 0 csbRetries 0 compute 980ms expand 0ms c2p 1000ms
+plasma diag: frame 302 window 3 s renderSecs 2 flips 659
+plasma diag: safeBlocked 435 dispBlocked 0 csbRetries 0 compute 1000ms expand 0ms c2p 1000ms
+plasma diag: frame 352 window 2 s renderSecs 0 flips 709
+plasma diag: safeBlocked 485 dispBlocked 0 csbRetries 0 compute 1000ms expand 0ms c2p 1000ms
+plasma diag: frame 402 window 2 s renderSecs 2 flips 759
+plasma diag: safeBlocked 535 dispBlocked 0 csbRetries 0 compute 1000ms expand 0ms c2p 1000ms
+plasma diag: frame 452 window 2 s renderSecs 0 flips 809
+plasma diag: safeBlocked 585 dispBlocked 0 csbRetries 0 compute 1000ms expand 0ms c2p 1000ms
+plasma diag: frame 502 window 2 s renderSecs 2 flips 859
+plasma diag: safeBlocked 635 dispBlocked 0 csbRetries 0 compute 1000ms expand 0ms c2p 1000ms
+plasma diag: frame 552 window 2 s renderSecs 1 flips 909
+plasma diag: safeBlocked 685 dispBlocked 0 csbRetries 0 compute 1000ms expand 0ms c2p 1000ms
+plasma diag: frame 602 window 2 s renderSecs 1 flips 959
+plasma diag: safeBlocked 734 dispBlocked 0 csbRetries 0 compute 980ms expand 0ms c2p 1000ms
+plasma diag: frame 652 window 2 s renderSecs 1 flips 1009
+plasma diag: safeBlocked 784 dispBlocked 0 csbRetries 0 compute 1000ms expand 0ms c2p 1000ms
+plasma diag: frame 702 window 2 s renderSecs 1 flips 1059
+plasma diag: safeBlocked 834 dispBlocked 0 csbRetries 0 compute 1000ms expand 0ms c2p 1000ms
+Mouse click detected
+
+== exitPlasma() ==
+Plasma effect cleaned up

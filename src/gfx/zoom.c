@@ -37,7 +37,7 @@ BOOL startZoomEngine(UBYTE zoomSteps, USHORT bitmapWidth, USHORT bitmapHeight) {
 
     // Allocate destination buffers for each zoom step
     for (i = 0; i < ctx.zoomSteps; i++) {
-        ctx.destBuffer[i] = AllocVec(ctx.bitmapWidth * ctx.bitmapHeight, MEMF_FAST | MEMF_CLEAR);
+        ctx.destBuffer[i] = AllocVec(ctx.bitmapWidth * ctx.bitmapHeight, MEMF_ANY | MEMF_CLEAR);
         if (!(ctx.destBuffer[i])) {
             writeLog("Error: Could not allocate memory for zoom destination chunky buffer array\n");
             goto _error_cleanup;
