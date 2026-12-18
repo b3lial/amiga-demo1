@@ -1,5 +1,14 @@
 # Notes for AI agents working on this repo
 
+## Building
+
+- **Always build with `./linux-docker-build.sh`**, not the host toolchain. It
+  runs `make` inside the `amiga-gcc-builder` Docker image (mounting the repo
+  at `/build`) and produces `demo-1-gcc`. The host's native
+  `m68k-amigaos-gcc` has a mismatched/older SDK and fails on files like
+  `src/utils/timecontroller.c` (`tv_sec`/`tv_usec`) even though the Docker
+  build is clean - do not "fix" code to satisfy the host compiler.
+
 ## Standing requirements
 
 - **Documentation is a first-class deliverable.** Every new or modified source
