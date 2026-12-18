@@ -1,10 +1,9 @@
 /*
  * plasma.c - AGA plasma effect.
  *
- * Port of the Python PoC (five summed sine terms with a wandering Lissajous
- * center) to integer-only arithmetic for the 68k. Rendered at half resolution
- * (160x128), duplicated 2x in the chunky domain by the CPU, then converted
- * chunky -> planar by the c2p asm straight into the full size screen bitmap
+ * Five summed sine terms with a wandering Lissajous center.
+ * Rendered at half resolution (160x128), duplicated 2x in the chunky domain by the CPU, 
+ * then converted chunky -> planar by the c2p asm straight into the full size screen bitmap
  * of the double buffer.
  *
  * (History, diagnostics 2026-12: BitMapScale X2/Y2 chip->chip cost ~80 ms/frame,
@@ -15,13 +14,15 @@
  * HOW A PIXEL VALUE IS COMPUTED (the whole effect in one formula)
  * ============================================================================
  *
- * Each pixel is the sum of five sine terms, matching the Python PoC:
+ * Each pixel is the sum of five sine terms:
  *
+ *     High Level                                Amiga Code
+ * ---------------------------------------------------------------------------
  *     value = sin(x*a   + t*k)               -> colTerm[x]    (per frame)
  *           + sin(y*b   + t*j)               -> rowTerm[y]    (per frame)
  *           + sin((x+y)*c + t*m)             -> diagTerm[x+y] (per frame)
  *           + sin(sqrt(x*x+y*y)*d + t*n)     -> radial[][]    (once at init)
- *           + sin(dist(x-cx,y-cy)*e + t*p)   -> bigDist[][]    (once at init)
+ *           + sin(dist(x-cx,y-cy)*e + t*p)   -> bigDist[][]   (once at init)
  *
  * The per-frame term tables depend on fewer variables than they look like:
  * term 1 only on x, term 2 only on y, term 3 only on x+y - so each is rebuilt
@@ -39,6 +40,7 @@
  * ============================================================================
  *
  * 1) PHASE FORMAT - 10.6 fixed point in a UWORD, used for every angle:
+ *      - used instead of radians (period would be 2*pi)
  *      - one full sine period = 65536 phase units
  *      - table index = phase >> 6 (top 10 bits -> 0..1023)
  *      - low 6 bits  = fraction of a table step (>> 1/64 step resolution,
@@ -328,17 +330,8 @@ static void computePlasma(void) {
 }
 
 //----------------------------------------
-//----------------------------------------
 // chunky (fast RAM or chip, half res) -> 2x expand -> c2p straight into the
 // full size destination bitmap.
-//
-// History (diagnostics 2026-12): BitMapScale X2/Y2 chip->chip measured
-// ~80 ms/frame; a Y-only BitMapScale silently wrote only half the width
-// (BitMapScale's output is src * XDest/XSrc * YDest/YSrc, so XDestFactor=1
-// left the right half of the destination untouched -> palette 0 = red).
-// The CPU-side chunky duplication plus a full-size c2p is the known-good
-// pipeline. On the emulated 030 it renders in ~40 ms/frame (~25 fps);
-// that rate was accepted - the content and motion are what matter.
 static void renderFrame(struct BitMap *destination) {
     struct c2pStruct c2p;
     UWORD y;

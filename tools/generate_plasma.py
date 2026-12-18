@@ -19,7 +19,7 @@ Outputs a single C header (src/effects/plasma_tables.h) containing:
         - UWORD overflow (mod 65536) IS the modulo-one-period wrap, so no
           masking or % is ever needed in the C code
 
-     The original PoC constants are in RADIANS (per pixel or per frame).
+     Originally, the constants are in RADIANS (per pixel or per frame).
      The conversion bakes the 1/(2*pi) factor into every constant once, offline:
 
         phase_constant = round(v * 65536 / (2*pi))      (nearest rounding)
