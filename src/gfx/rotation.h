@@ -17,8 +17,6 @@
 
 #include "fixedpoint.h"
 
-// #define NATIVE_CONVERTER
-
 #define DEGREE_RESOLUTION 10
 #define MAX_ROTATION_STEPS 36
 

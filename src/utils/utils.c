@@ -12,6 +12,7 @@
 #include <string.h>
 
 #include "utils.h"
+#include "gfx/chunkyconverter.h"
 
 static BOOL mousePressed = FALSE;
 extern struct CIA ciaa;
@@ -117,6 +118,22 @@ BOOL writeArrayLog(char* msg, unsigned char* array, UWORD array_length) {
     return TRUE;
 }
 #endif
+
+//----------------------------------------
+// Convert a chunky (8-bit per pixel) buffer into a planar Amiga bitmap using
+// the hand-written assembly converter. Kept as a thin wrapper so every effect
+// shares one definition of the c2pStruct setup instead of duplicating it.
+void convertChunkyToBitmap(UBYTE *sourceChunky, UWORD width, UWORD height,
+                           struct BitMap *destPlanar) {
+    struct c2pStruct c2p;
+    c2p.bmap = destPlanar;
+    c2p.startX = 0;
+    c2p.startY = 0;
+    c2p.width = width;
+    c2p.height = height;
+    c2p.chunkybuffer = sourceChunky;
+    ChunkyToPlanarAsm(&c2p);
+}
 
 //----------------------------------------
 char* fixToStr(WORD fixedVal, char* buffer) {

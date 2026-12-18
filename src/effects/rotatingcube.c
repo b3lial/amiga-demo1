@@ -14,7 +14,6 @@
 #include "utils/timecontroller.h"
 #include "gfx/fixedpoint.h"
 #include "gfx/rotation.h"
-#include "gfx/chunkyconverter.h"
 #include "gfx/doublebuffer.h"
 
 struct RotatingCubeContext {
@@ -145,19 +144,6 @@ static void multiplyInverseRotationXYZ(fix16 cosX, fix16 sinX, fix16 cosY, fix16
     result->x = temp2.x;
     result->y = safe_fixmult(cosX, temp2.y) + safe_fixmult(sinX, temp2.z);
     result->z = -safe_fixmult(sinX, temp2.y) + safe_fixmult(cosX, temp2.z);
-}
-
-//----------------------------------------
-// Convert a chunky buffer to planar bitmap format
-static void convertChunkyToBitmap(UBYTE *sourceChunky, struct BitMap *destPlanar) {
-    struct c2pStruct c2p;
-    c2p.bmap = destPlanar;
-    c2p.startX = 0;
-    c2p.startY = 0;
-    c2p.width = CUBE_INNER_WIDTH;
-    c2p.height = CUBE_INNER_HEIGHT;
-    c2p.chunkybuffer = sourceChunky;
-    ChunkyToPlanarAsm(&c2p);
 }
 
 //----------------------------------------
@@ -447,8 +433,10 @@ static void draw(UWORD yBase, WORD cubeX) {
     rp = DB_BACK_RP(&ctx.db);
 
     // Convert chunky buffers to intermediate planar bitmaps
-    convertChunkyToBitmap(ctx.rotationBuffers[stepIndex],   ctx.cubePlanarBitmap);
-    convertChunkyToBitmap(ctx.silhouetteBuffers[stepIndex], ctx.silhouettePlanarBitmap);
+    convertChunkyToBitmap(ctx.rotationBuffers[stepIndex],
+                          CUBE_INNER_WIDTH, CUBE_INNER_HEIGHT, ctx.cubePlanarBitmap);
+    convertChunkyToBitmap(ctx.silhouetteBuffers[stepIndex],
+                          CUBE_INNER_WIDTH, CUBE_INNER_HEIGHT, ctx.silhouettePlanarBitmap);
 
     // Clear only the active region (bottom half when using oversized bitmaps)
     SetAPen(rp, 0);

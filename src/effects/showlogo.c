@@ -52,7 +52,6 @@ static UWORD performRotation(void);
 static UWORD performZoom(void);
 static UWORD performFadeOut(void);
 static UWORD paint(UBYTE *sourceChunkyBuffer, BOOL useStaticPosition);
-static void convertChunkyToBitmap(UBYTE *sourceChunky, struct BitMap *destPlanar);
 
 //----------------------------------------
 /**
@@ -356,7 +355,8 @@ static UWORD paint(UBYTE *sourceChunkyBuffer, BOOL useStaticPosition) {
 
     // Convert chunky buffer to bitmap if provided
     if (sourceChunkyBuffer) {
-        convertChunkyToBitmap(sourceChunkyBuffer, ctx.logoBitmap);
+        convertChunkyToBitmap(sourceChunkyBuffer, SHOWLOGO_DAWN_WIDTH,
+                              SHOWLOGO_DAWN_HEIGHT, ctx.logoBitmap);
     }
 
     // Clear the entire back bitmap before drawing
@@ -532,29 +532,4 @@ static UWORD performFadeOut(void) {
     }
 
     return SHOWLOGO_FADEOUT;
-}
-
-//----------------------------------------
-static void convertChunkyToBitmap(UBYTE *sourceChunky, struct BitMap *destPlanar) {
-#ifdef NATIVE_CONVERTER
-    struct RastPort rastPort1 = {0};
-    struct RastPort rastPort2 = {0};
-    InitRastPort(&rastPort1);
-    InitRastPort(&rastPort2);
-
-    rastPort1.BitMap = destPlanar;
-    rastPort2.Layer = NULL;
-    rastPort2.BitMap = tempBitmap;
-    WritePixelArray8(&rastPort1, 0, 0, SHOWLOGO_DAWN_WIDTH - 1,
-                     SHOWLOGO_DAWN_HEIGHT - 1, sourceChunky, &rastPort2);
-#else
-    struct c2pStruct c2p;
-    c2p.bmap = destPlanar;
-    c2p.startX = 0;
-    c2p.startY = 0;
-    c2p.width = SHOWLOGO_DAWN_WIDTH;
-    c2p.height = SHOWLOGO_DAWN_HEIGHT;
-    c2p.chunkybuffer = sourceChunky;
-    ChunkyToPlanarAsm(&c2p);
-#endif
 }
