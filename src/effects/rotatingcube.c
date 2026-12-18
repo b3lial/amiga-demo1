@@ -29,7 +29,11 @@ struct RotatingCubeContext {
     struct Task *mainTask;                     // Main task pointer for signaling
     struct Task *bgTask;                       // Background raytracing preparation task
     BOOL raytracingStarted;                    // TRUE if prepareRaytracing() has already been called
-    UWORD fadeInOffset;                        // Current viewport Y offset during fade-in (0 → SCREEN_HEIGHT)
+    UWORD fadeInOffset;                        // Viewport Y offset over the double-height bitmap:
+                                               // 0 = fully black (top half), SCREEN_HEIGHT = fully
+                                               // rendered (bottom half). Scrolled up from
+                                               // SCREEN_HEIGHT to 0 during fade-in, back down to 0
+                                               // during fade-out (same field, both directions).
     ULONG runningStartTime;                    // System time (seconds) when ROTATINGCUBE_RUNNING was entered
     WORD cubeX;                               // Current horizontal blit position during ROTATINGCUBE_MOVING
     WORD cubeMoveDirX;                        // Movement direction: +1 = right, -1 = left
@@ -540,6 +544,28 @@ UWORD fsmRotatingCube(void) {
                 ctx.cubeMoveDirX = 1;
             }
             if ((getSystemTime() - ctx.runningStartTime) >= 12) {
+                ctx.state = ROTATINGCUBE_FADEOUT;
+            }
+            break;
+        }
+        case ROTATINGCUBE_FADEOUT:
+        {
+            draw(ROTATINGCUBE_SCREEN_HEIGHT, ctx.cubeX);
+
+            // Decrement BEFORE positioning the viewport: the last frame that is
+            // displayed must already have RyOffset == 0 (fully black) before we
+            // hand over to SHUTDOWN. fadeInOffset is a UWORD, so a plain
+            // subtraction below 0 would wrap around to 65535 and scroll the
+            // viewport back to the top of the bitmap instead of clamping to black.
+            if (ctx.fadeInOffset <= FADEIN_SPEED) {
+                ctx.fadeInOffset = 0;
+            } else {
+                ctx.fadeInOffset -= FADEIN_SPEED;
+            }
+            DB_VIEWPORT(&ctx.db)->RasInfo->RyOffset = (WORD)ctx.fadeInOffset;
+            ScrollVPort(DB_VIEWPORT(&ctx.db));
+
+            if (ctx.fadeInOffset == 0) {
                 ctx.state = ROTATINGCUBE_SHUTDOWN;
             }
             break;
@@ -588,7 +614,8 @@ UWORD initRotatingCube(void) {
 
     // Open the double buffer. The bitmaps are double height (top half stays
     // black, cube is rendered into the bottom half); the viewport only shows
-    // one screen height and is scrolled down during the fade-in.
+    // one screen height and is scrolled down (RyOffset 0 -> SCREEN_HEIGHT)
+    // during the fade-in and back up (SCREEN_HEIGHT -> 0) during the fade-out.
     cfg.bitmapWidth = ROTATINGCUBE_SCREEN_WIDTH;
     cfg.bitmapHeight = ROTATINGCUBE_SCREEN_HEIGHT * 2;
     cfg.depth = ROTATINGCUBE_SCREEN_DEPTH;

@@ -11,10 +11,14 @@ enum RotatingCubeState {
     ROTATINGCUBE_FADEIN = 3,
     ROTATINGCUBE_RUNNING = 4,
     ROTATINGCUBE_SHUTDOWN = 5,
-    ROTATINGCUBE_MOVING = 6
+    ROTATINGCUBE_MOVING = 6,
+    ROTATINGCUBE_FADEOUT = 7
 };
 
-#define FADEIN_SPEED 4      // pixels scrolled per frame during fade-in (~1.3s for 256px at 50Hz)
+// Pixels scrolled per frame while the viewport slides over the double-height
+// bitmap: down (black -> scene) during fade-in, up (scene -> black) during
+// fade-out. ~1.3s for 256px at 50Hz in each direction.
+#define FADEIN_SPEED 4
 #define CUBE_MOVE_SPEED 2   // pixels moved per frame during horizontal movement at 50Hz
 
 #define ROTATINGCUBE_SCREEN_WIDTH 320
