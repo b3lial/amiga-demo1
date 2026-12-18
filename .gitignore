@@ -4,6 +4,7 @@
 .settings/
 demo-1-gcc
 demo-1-sasc
+dbuftest
 *.uaem
 *.lnk
 *.info

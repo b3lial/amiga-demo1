@@ -22,6 +22,9 @@ p2c.o: src/gfx/p2c.s
 $(EXECUTABLE): $(OBJECTS) p2c.o c2p.o
 	$(CC) $(LDFLAGS) $(OBJECTS) p2c.o c2p.o -o $@
 
+dbuftest: src/tools/dbuftest.c
+	$(CC) $(LDFLAGS) -Wall -O2 -o dbuftest src/tools/dbuftest.c
+
 clean:
 	rm -f *.o src/*.o src/effects/*.o src/gfx/*.o src/utils/*.o src/rotation/*.o \
-		*.lnk *.info *.uaem demo-1-gcc demo-1-sasc
+		*.lnk *.info *.uaem demo-1-gcc demo-1-sasc dbuftest
