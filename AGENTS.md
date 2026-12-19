@@ -11,17 +11,35 @@
 
 ## Standing requirements
 
-- **Documentation is a first-class deliverable.** Every new or modified source
-  file needs good documentation: file-level comments explaining purpose and
-  approach, function/block comments explaining *why* (algorithms, fixed-point
-  formats, hardware constraints), and doxygen-style `@brief`/`@param` comments
-  for public functions in headers (see `src/gfx/doublebuffer.h` as the style
-  reference). The user has explicitly asked for this so the reasoning survives
-  beyond a few weeks. Do not treat comments as optional polish.
+- **Comments: sparse and short.** The user prefers few comments. Too many
+  comments are a defect, just like missing ones.
+  - Default is *no* comment. Comment only where the code cannot tell the
+    reader *why*: a hardware quirk, an intentional overflow, a non-obvious
+    format or trick.
+  - One line, placed where it applies. Use a short block only for genuinely
+    tricky code such as an algorithm or a fixed-point format.
+  - Never restate the code (`// wait, render, flip` above those three calls).
+  - Never write history or narrative ("the old version did X", "this fixes the
+    bug where..."). That belongs in commit messages or in this file.
+  - Explain each concept **once**. Do not repeat it across the file header,
+    the function comment and the call site.
+  - Longer explanations of an effect's overall approach go in the **file
+    header**, once.
+  - Public functions in headers get a short doxygen `@brief` (plus
+    `@param`/`@return` only if not obvious). Static functions get one line, or
+    nothing if the name says it all.
+  - Do not add comments to code you did not otherwise change.
+  - Style reference: `src/gfx/doublebuffer.h` (one header block, one-line
+    `@brief`s, short trailing field comments).
 
-- **Plasma-specific documentation requirements** (these exact points confused
-  the user during design and MUST be explained in the code, at the place where
-  they apply):
+  Example, good: `cx = centerXTable[...];  // full-res table: a 0..51 table made the center stutter`
+  Example, bad: a 10-line block above the same statement retelling the whole
+  debugging session.
+
+- **Plasma-specific points** (these confused the user during design). Explain
+  them once, in the file header of `plasma.c` / `plasma_tables.h`. At the code
+  site, add at most a one-line hint where a line would otherwise look like a
+  bug (e.g. `// UWORD wrap = mod one period, intended`):
   - The 10.6 phase format: `UWORD`, 65536 = one full sine period, table index
     = `phase >> 6`, and `UWORD` overflow *is* the modulo-one-period wrap
     (deliberate, never "fix" it).
@@ -40,96 +58,47 @@
     once from the origin; per frame only a sliding window moves (no per-pixel
     sqrt/pow/multiply anywhere in the render loop).
   - The Lissajous center: two sines with different speeds → slowly wandering,
-    effectively non-repeating path; `sinTable[...] · W / 51` reproduces Python's
-    `W/2 + W/2·sin(...)` because the table stores `(sin+1)·25.5` (0..51).
+    effectively non-repeating path; looked up from the full-resolution
+    `centerXTable`/`centerYTable` (see the stutter note below).
   - Why `fixedpoint.h` (8.8/24.8, saturation semantics) and libm `sqrt()` are
     NOT used here (wrong format, wrong wrap semantics, soft-float/noixemul).
 
-## Plasma effect (src/effects/plasma.c) - IMPLEMENTED Dec 2026
+## Memory policy
 
-Status: implemented and verified on the host (stub-header unit tests:
-isqrt32 exhaustive + distance-table invariants PASS; frame dumps match the
-Python PoC within <= 6 palette levels for the first ~600 frames, <= 10 at
-t=2000 due to accumulated rounding of the phase constants - inherent to the
-integer port, not a bug).
+The demo must also run without fast RAM. CPU-side buffers are allocated with
+`MEMF_ANY | MEMF_CLEAR`: Exec prefers fast RAM and falls back to chip. (Data the
+custom chips read, like the sprite pointer in `main.c`, must be `MEMF_CHIP`.) Do not
+add `MEMF_FAST` allocations or fast-RAM helpers. The only `MEMF_FAST` in `src/`
+is the `AvailMem()` log in `doublebuffer.c`. On chip-only machines very small
+configurations may still fail init; that must fail gracefully.
 
-Performance findings (2026-12, emulated 030 at high frequency):
-- The effect first ran at ~10 fps. Vsyc-tick instrumentation (CIA A TOD, 50 Hz)
-  attributed ~80 ms/frame to `BitMapScale()` X2/Y2 (chip->chip planar scale);
-  c2p'ing at full 320x256 instead cost ~20 ms/frame of CPU chip writes.
-  Current pipeline: c2p at half resolution + `BitMapScale` with Y factor only
-  (row duplication), measured per phase by the diag ticks. Lesson: never
-  assume graphics.library's BitMapScale is fast for planar scaling - measure.
-- Stutter bug (diagnosed jointly with Claude Code): deriving the Lissajous
-  center from the 0..51 sine table (`cx = sinTable[idx] * W / 51`) quantized
-  it to 52 positions, i.e. ~3.1 px jumps every few frames; the term-5 rings
-  jumped with it and the motion read as stutter while the display cadence was
-  even. Fixed with dedicated full-resolution `centerXTable`/`centerYTable`
-  (0..160 / 0..128) in plasma_tables.h. Lesson: check the RESOLUTION of every
-  derived quantity, not only its range - a 51-level source table cannot
-  produce 160-level motion.
-- Overscan/border lesson (2026-12): the palette fade-in first showed red
-  borders on the left/right, initially misdiagnosed as a
-  LoadRGB32/ChangeScreenBuffer copper race. Actual cause: the emulator shows
-  the overscan area around the 320x256 screen, and that border outputs
-  COLOR00 - the plasma's rainbow palette has index 0 = pure red, so the
-  border turned red as soon as the fade lifted COLOR00 above black (the cube
-  never showed this: its COLOR00 is black). Fixed in initPlasma() with
-  VideoControl(vp->ColorMap, VTAG_BORDERBLANK_SET=TRUE) + MakeScreen().
-  Lesson: on overscan-showing setups, any effect whose palette has a colored
-  index 0 gets colored borders - blank the border (AGA-only tag) or keep
-  index 0 black.
+## Plasma effect (src/effects/plasma.c)
 
-Diagnostics removed again (2026-12) after the investigation concluded:
-no diag block, no tick clock, no dbDiag counters. 25 fps on the emulated
-030 was accepted; further fps cuts would need inner-loop/c2p rework that
-was deemed not worth it. Note: writeLogFS() had an unbounded vsprintf into
-a 120-byte buffer (latent crash); now uses vsnprintf - keep that fix.
+The design (formula, number formats, tables, render loop) is documented in the
+header of `plasma.c` and `plasma_tables.h`. The tables are generated by
+`tools/generate_plasma.py`; edit the generator, not the header.
 
-Memory policy: the demo must also run without fast RAM. plasma.c (all table
-buffers) and gfx/rotation.c (all engine buffers) allocate with
-MEMF_ANY | MEMF_CLEAR: per the exec docs, Exec allocates fast RAM while
-available and falls back to chip otherwise - no allocTable()/MEMF_FAST
-helper needed (that was redundant with MEMF_ANY's documented preference).
-On chip-only machines the buffers compete with the screen memory, so very
-small configurations may still fail init gracefully.
-zoom.c and rotatingcube.c were converted the same way (2026-12): the only
-MEMF_FAST left in src/ is the AvailMem(MEMF_FAST) query in doublebuffer.c,
-which is a legitimate memory-availability log, not an allocation.
+Current pipeline: compute at 160x128 -> CPU 2x expansion into a 320x256 chunky
+buffer -> c2p straight into the double buffer's back bitmap. Runs at ~25 fps on
+the emulated 030; that was accepted, further speedups would need inner-loop or
+c2p rework.
 
-Design that was implemented:
+Verified on the host: `isqrt32` exhaustively, distance-table invariants, and
+frame dumps match the Python PoC within <= 6 palette levels (first ~600
+frames; <= 10 at t=2000 from rounding of the phase constants, not a bug).
 
-1. New `tools/generate_plasma.py` (style of `tools/generate_circle.py`) that
-   emits `src/effects/plasma_tables.h` containing:
-   - `sinTable[1024]` as `static const UBYTE`, entries
-     `round((sin(2*pi*i/1024) + 1) * 25.5)` -> 0..51, five terms sum to 0..255.
-   - Phase constants in 10.6 format (`UWORD`, 65536 = one full period,
-     index = `phase >> 6`, `UWORD` overflow = free modulo wrap), converted from
-     the Python PoC's radian constants with `round(v * 65536 / (2*pi))`
-     (nearest rounding): A=626 (a=0.06), B=417 (b=0.04), C=522 (c=0.05),
-     D=834 (d=0.08), E=626 (e=0.06), K=313, J=219, M=177, N=469, P=261,
-     CX_SPEED=115 (0.011), CY_SPEED=73 (0.007).
-   - Header comment documenting the radian -> 10.6 derivation.
-2. Rework `src/effects/plasma.c`:
-   - New context data (~201 KB fast RAM, `MEMF_FAST | MEMF_CLEAR`):
-     per-frame `colTerm[160]`, `rowTerm[128]`, `diagTerm[287]` (UBYTE);
-     init-once `radial[128][160]` and `bigDist[256][320]` (UWORD phase units).
-   - Distance tables built at init with the 8.8 sqrt trick: integer sqrt of
-     `(x*x + y*y) << 16`, then `(dist88 * D) >> 8` in a LONG, truncated to
-     UWORD (overflow wrap is intentional = mod one period). Avoids banding
-     from naive truncated sqrt (~6.5 table steps of error).
-   - `computePlasma()`: per frame compute `phaseK/J/M/N/P = (UWORD)(frame * K)`
-     etc., rebuild the three term tables (575 lookups), Lissajous center
-     `cx = sinTable[(frame*CX_SPEED) >> 6] * 160 / 51` (integer center, known
-     deliberate deviation from Python's float center), then inner loop per
-     pixel: `colTerm[x] + rowTerm[y] + diagTerm[x+y]
-     + sinTable[(rad[x] + phaseN) >> 6] + sinTable[(dist[x] + phaseP) >> 6]`
-     with `dist` a moving window `&bigDist[y - cy + 128][160 - cx]`.
-     No multiply/sqrt/float/clamp in the loop; sum is exactly 0..255 = palette
-     index (Python's `palette[]`/clamp disappear; palette lives in AGA
-     registers, already built cyclically by `initPlasma()`).
-   - frame 0 == Python's t=0; everything else (c2p -> BitMapScale 2x ->
-     double buffer, palette) stays untouched.
-3. `src/gfx/fixedpoint.h` (8.8/24.8) is NOT used by the plasma: wrong format
-   (8.8 wraps at 256 indices) and wrong semantics (saturation vs. the wrapping
-   phases need). Phase format stays local/documented in `plasma_tables.h`.
+Lessons from debugging (2026-12):
+- **Measure before trusting graphics.library.** `BitMapScale()` 2x (chip->chip,
+  planar) cost ~80 ms/frame, and a Y-only `BitMapScale` silently wrote only half
+  the width. Hence the CPU expansion.
+- **Check the resolution of derived values, not only their range.** Deriving
+  the Lissajous center from the 0..51 sine table gave only 52 positions (~3 px
+  jumps) and read as stutter. Fixed with the full-resolution
+  `centerXTable`/`centerYTable`.
+- **Border = COLOR00.** The fade-in showed red bars left/right: the visible
+  overscan border shows COLOR00, and the rainbow's index 0 is red. It was first
+  misdiagnosed as a LoadRGB32/ChangeScreenBuffer race. Fixed with
+  `VideoControl(VTAG_BORDERBLANK_SET)` + `MakeScreen()` in `initPlasma()`. Any
+  effect with a colored index 0 needs this or a black index 0.
+- `writeLogFS()` uses `vsnprintf` (an unbounded `vsprintf` into a small buffer
+  was a latent crash). Keep it.
