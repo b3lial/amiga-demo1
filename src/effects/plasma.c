@@ -147,11 +147,14 @@
  *
  * Per-pixel render work is then: 2 array loads, 2 sine lookups, 4 additions.
  * No multiply, no sqrt, no float, no clamp.
+ *
  */
 
 #include <exec/types.h>
 #include <exec/memory.h>
 #include <graphics/gfx.h>
+#include <graphics/videocontrol.h>
+#include <utility/tagitem.h>
 #include <clib/graphics_protos.h>
 #include <clib/intuition_protos.h>
 #include <clib/exec_protos.h>
@@ -167,7 +170,11 @@
 struct PlasmaContext {
     enum PlasmaState state;
     struct DoubleBuffer db;
+    // this palette is used by the screen to slowly fade in
     ULONG colorTable32[COLORMAP32_LONG_SIZE(PLASMA_SCREEN_COLORS)];
+    // Base rainbow palette (full saturation, R/G/B per entry)
+    UBYTE basePalette[PLASMA_SCREEN_COLORS * 3];
+    UBYTE fadeLevel;              // 0..255 palette brightness, ramped in PLASMA_FADEIN
     UBYTE *chunkyBuffer;          // half resolution plasma (compute domain), MEMF_ANY
     UBYTE *chunkyFull;            // full size 2x chunky expansion, MEMF_ANY (c2p source)
     UWORD frame;
@@ -188,6 +195,8 @@ struct PlasmaContext {
 static struct PlasmaContext ctx = {
     .state = PLASMA_INIT,
     .colorTable32 = {0},
+    .basePalette = {0},
+    .fadeLevel = 0,
     .chunkyBuffer = NULL,
     .chunkyFull = NULL,
     .frame = 0,
@@ -405,6 +414,26 @@ static void renderFrame(struct BitMap *destination) {
 }
 
 //----------------------------------------
+/**
+ * @brief Rebuild the LoadRGB32 working table from the base rainbow, dimmed
+ *        by the current fade level.
+ * @param level  0..255 brightness scale applied to every base palette entry.
+ */
+static void fadeInColorTable(UBYTE level) {
+    UWORD i;
+
+    ctx.colorTable32[0] = ((ULONG)PLASMA_SCREEN_COLORS << 16) | 0;
+    for (i = 0; i < PLASMA_SCREEN_COLORS; i++) {
+        // r * level reaches 255*255 = 65025, inside int; the /255 (not >>8)
+        // makes level 255 reproduce the base values exactly
+        ctx.colorTable32[1 + i * 3 + 0] = SPREAD((ctx.basePalette[i * 3 + 0] * level) / 255);
+        ctx.colorTable32[1 + i * 3 + 1] = SPREAD((ctx.basePalette[i * 3 + 1] * level) / 255);
+        ctx.colorTable32[1 + i * 3 + 2] = SPREAD((ctx.basePalette[i * 3 + 2] * level) / 255);
+    }
+    ctx.colorTable32[COLORMAP32_LONG_SIZE(PLASMA_SCREEN_COLORS) - 1] = 0;
+}
+
+//----------------------------------------
 UWORD fsmPlasma(void) {
     if (mouseClick()) {
         ctx.state = PLASMA_EXIT;
@@ -412,10 +441,29 @@ UWORD fsmPlasma(void) {
 
     switch (ctx.state) {
         case PLASMA_INIT:
-            ctx.state = PLASMA_ANIMATE;
+            ctx.state = PLASMA_FADEIN;
             break;
+        case PLASMA_FADEIN:
+        {
+            // Ramp the palette from black (level 0, loaded by initPlasma) to the full rainbow. 
+            if (ctx.fadeLevel + PLASMA_FADE_SPEED >= 255) {
+                ctx.fadeLevel = 255;
+            } else {
+                ctx.fadeLevel += PLASMA_FADE_SPEED;
+            }
+            fadeInColorTable(ctx.fadeLevel);
+
+            dbWaitBackBuffer(&ctx.db);
+            LoadRGB32(DB_VIEWPORT(&ctx.db), ctx.colorTable32);
+            renderFrame(DB_BACK_BITMAP(&ctx.db));
+            dbFlip(&ctx.db);
+
+            if (ctx.fadeLevel == 255) {
+                ctx.state = PLASMA_ANIMATE;
+            }
+            break;
+        }
         case PLASMA_ANIMATE:
-            // draw into the buffer that is no longer displayed, then page flip
             dbWaitBackBuffer(&ctx.db);
             renderFrame(DB_BACK_BITMAP(&ctx.db));
             dbFlip(&ctx.db);
@@ -447,10 +495,7 @@ UWORD initPlasma(void) {
         goto __exit_init_plasma;
     }
 
-    // Full size chunky buffer: 2x expansion target that the c2p converts
-    // straight into the full size destination bitmap (see renderFrame).
-    // MEMF_ANY: Exec allocates fast RAM while available and falls back to
-    // chip, so the effect also runs on machines without fast RAM.
+    // Full size chunky buffer: 2x expansion target
     ctx.chunkyFull = AllocVec(PLASMA_SCREEN_WIDTH * PLASMA_SCREEN_HEIGHT, MEMF_ANY | MEMF_CLEAR);
     if (!ctx.chunkyFull) {
         writeLog("Error: Could not allocate plasma full chunky buffer\n");
@@ -458,11 +503,6 @@ UWORD initPlasma(void) {
     }
 
     // Distance tables: built once here, read every frame by the render loop.
-    // radial = 160*128 UWORDs (40 KB), bigDist = 320*256 UWORDs (160 KB, twice
-    // the screen in each dimension so the moving-center window can slide over
-    // it). MEMF_ANY: fast RAM while available, chip otherwise (no hardcoded
-    // fast-RAM dependency); on chip-only machines ~280 KB competes with the
-    // screen buffers, so very small configurations may still fail here.
     ctx.radial = AllocVec(PLASMA_CHUNKY_WIDTH * PLASMA_CHUNKY_HEIGHT * sizeof(UWORD),
                           MEMF_ANY | MEMF_CLEAR);
     if (!ctx.radial) {
@@ -480,12 +520,7 @@ UWORD initPlasma(void) {
     // Fill both distance tables (isqrt-based, a few milliseconds, once)
     buildDistanceTables();
 
-    // Build cyclic rainbow palette in LoadRGB32 format (AGA 8-bit per channel)
-    // Format: header=(count<<16)|start_reg, RGB triplets, 0 terminator
-    ctx.colorTable32[0] = ((ULONG)PLASMA_SCREEN_COLORS << 16) | 0;
-
-    // Walk the hue circle as 6 sectors of 256 steps each (full saturation/value).
-    // Last entry wraps seamlessly back to entry 0, so the palette can be cycled.
+    // Build the base rainbow palette (full saturation) into basePalette:
     for (i = 0; i < PLASMA_SCREEN_COLORS; i++) {
         pos = (UWORD)((ULONG)i * 6 * 256 / PLASMA_SCREEN_COLORS);
         sector = (UBYTE)(pos >> 8);
@@ -501,11 +536,13 @@ UWORD initPlasma(void) {
             default: r = 255;  g = 0;    b = fall; break; // magenta -> red
         }
 
-        ctx.colorTable32[1 + i * 3 + 0] = SPREAD(r);
-        ctx.colorTable32[1 + i * 3 + 1] = SPREAD(g);
-        ctx.colorTable32[1 + i * 3 + 2] = SPREAD(b);
+        ctx.basePalette[i * 3 + 0] = r;
+        ctx.basePalette[i * 3 + 1] = g;
+        ctx.basePalette[i * 3 + 2] = b;
     }
-    ctx.colorTable32[COLORMAP32_LONG_SIZE(PLASMA_SCREEN_COLORS) - 1] = 0;
+
+    // Fade-in starts completely black: every palette entry is (0,0,0)
+    fadeInColorTable(0);
 
     // Open the double buffer: allocates both screen bitmaps and a single hidden screen
     cfg.bitmapWidth = PLASMA_SCREEN_WIDTH;
@@ -521,17 +558,27 @@ UWORD initPlasma(void) {
         goto __exit_init_plasma;
     }
 
-    // Single ViewPort, so one LoadRGB32 for AGA colors
+    // Blank the overscan border so we dont risk red horizontal borders
+    {
+        struct TagItem vcTags[] = {
+            {VTAG_BORDERBLANK_SET, TRUE},
+            {TAG_DONE, 0}
+        };
+        if (VideoControl(DB_VIEWPORT(&ctx.db)->ColorMap, vcTags) != 0) {
+            writeLog("Warning: VideoControl(BORDERBLANK) failed, border shows COLOR00\n");
+        }
+        MakeScreen(ctx.db.screen);
+    }
+
     LoadRGB32(DB_VIEWPORT(&ctx.db), ctx.colorTable32);
 
-    // Render the first frame into the visible buffer before showing the screen,
-    // otherwise the cleared bitmap would flash in palette color 0 (red)
+    // Render the first frame into the visible buffer before showing the screen.
     renderFrame(DB_FRONT_BITMAP(&ctx.db));
 
     // Make screen visible
     ScreenToFront(ctx.db.screen);
 
-    writeLog("Plasma effect initialized with rainbow palette\n");
+    writeLog("Plasma effect initialized, fading in from black\n");
     return FSM_PLASMA;
 
 __exit_init_plasma:
@@ -551,7 +598,6 @@ void exitPlasma(void) {
         ctx.chunkyFull = NULL;
     }
 
-    // Distance tables (see initPlasma for sizes and purpose)
     if (ctx.bigDist) {
         FreeVec(ctx.bigDist);
         ctx.bigDist = NULL;
@@ -567,9 +613,11 @@ void exitPlasma(void) {
         ctx.chunkyBuffer = NULL;
     }
 
-    // Reset state and animation
+    // Reset state and animation (fadeLevel back to black so a re-run of the
+    // effect starts the fade-in over, like the cube does via its own resets)
     ctx.state = PLASMA_INIT;
     ctx.frame = 0;
+    ctx.fadeLevel = 0;
 
     writeLog("Plasma effect cleaned up\n");
 }
