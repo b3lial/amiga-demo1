@@ -558,7 +558,10 @@ UWORD initPlasma(void) {
         goto __exit_init_plasma;
     }
 
-    // Blank the overscan border so we dont risk red horizontal borders
+    // Blank the overscan border. Emulators (and some real displays) also show
+    // the area around the 320x256 screen, and that border outputs COLOR00 -
+    // which in this palette is pure red (rainbow index 0). Without blanking,
+    // red edges appear as soon as the palette fade-in lifts COLOR00 above black
     {
         struct TagItem vcTags[] = {
             {VTAG_BORDERBLANK_SET, TRUE},

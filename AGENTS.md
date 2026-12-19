@@ -68,6 +68,17 @@ Performance findings (2026-12, emulated 030 at high frequency):
   (0..160 / 0..128) in plasma_tables.h. Lesson: check the RESOLUTION of every
   derived quantity, not only its range - a 51-level source table cannot
   produce 160-level motion.
+- Overscan/border lesson (2026-12): the palette fade-in first showed red
+  borders on the left/right, initially misdiagnosed as a
+  LoadRGB32/ChangeScreenBuffer copper race. Actual cause: the emulator shows
+  the overscan area around the 320x256 screen, and that border outputs
+  COLOR00 - the plasma's rainbow palette has index 0 = pure red, so the
+  border turned red as soon as the fade lifted COLOR00 above black (the cube
+  never showed this: its COLOR00 is black). Fixed in initPlasma() with
+  VideoControl(vp->ColorMap, VTAG_BORDERBLANK_SET=TRUE) + MakeScreen().
+  Lesson: on overscan-showing setups, any effect whose palette has a colored
+  index 0 gets colored borders - blank the border (AGA-only tag) or keep
+  index 0 black.
 
 Diagnostics removed again (2026-12) after the investigation concluded:
 no diag block, no tick clock, no dbDiag counters. 25 fps on the emulated
