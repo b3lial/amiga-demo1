@@ -163,6 +163,7 @@
 #include "plasma_tables.h"
 #include "fsmstates.h"
 #include "utils/utils.h"
+#include "utils/timecontroller.h"
 #include "gfx/graphicscontroller.h"
 #include "gfx/chunkyconverter.h"
 #include "gfx/doublebuffer.h"
@@ -174,10 +175,12 @@ struct PlasmaContext {
     ULONG colorTable32[COLORMAP32_LONG_SIZE(PLASMA_SCREEN_COLORS)];
     // Base rainbow palette (full saturation, R/G/B per entry)
     UBYTE basePalette[PLASMA_SCREEN_COLORS * 3];
-    UBYTE fadeLevel;              // 0..255 palette brightness, ramped in PLASMA_FADEIN
+    UBYTE fadeLevel;              // 0..255 palette brightness
     UBYTE *chunkyBuffer;          // half resolution plasma (compute domain), MEMF_ANY
     UBYTE *chunkyFull;            // full size 2x chunky expansion, MEMF_ANY (c2p source)
     UWORD frame;
+    // System time (seconds) captured when PLASMA_ANIMATE was entered
+    ULONG animateStartTime;
 
     // Per-frame sine term tables, rebuilt in computePlasma() (UBYTE 0..51 each,
     // so any three of them plus the two distance lookups sum to 0..255):
@@ -200,6 +203,7 @@ static struct PlasmaContext ctx = {
     .chunkyBuffer = NULL,
     .chunkyFull = NULL,
     .frame = 0,
+    .animateStartTime = 0,
     .radial = NULL,
     .bigDist = NULL
 };
@@ -416,10 +420,14 @@ static void renderFrame(struct BitMap *destination) {
 //----------------------------------------
 /**
  * @brief Rebuild the LoadRGB32 working table from the base rainbow, dimmed
- *        by the current fade level.
+ *        by the current fade level. Used by BOTH fade directions: the fade
+ *        DIRECTION is decided by the caller ramping ctx.fadeLevel up
+ *        (PLASMA_FADEIN, 0 -> 255) or down (PLASMA_FADEOUT, 255 -> 0), not
+ *        by this function - the table math is a symmetric linear dim of
+ *        every base entry by level/255.
  * @param level  0..255 brightness scale applied to every base palette entry.
  */
-static void fadeInColorTable(UBYTE level) {
+static void fadeInOrOutColorTable(UBYTE level) {
     UWORD i;
 
     ctx.colorTable32[0] = ((ULONG)PLASMA_SCREEN_COLORS << 16) | 0;
@@ -446,12 +454,15 @@ UWORD fsmPlasma(void) {
         case PLASMA_FADEIN:
         {
             // Ramp the palette from black (level 0, loaded by initPlasma) to the full rainbow. 
-            if (ctx.fadeLevel + PLASMA_FADE_SPEED >= 255) {
+            if (ctx.fadeLevel + PLASMA_FADE_SPEED >= 255)
+            {
                 ctx.fadeLevel = 255;
-            } else {
+            } 
+            else
+            {
                 ctx.fadeLevel += PLASMA_FADE_SPEED;
             }
-            fadeInColorTable(ctx.fadeLevel);
+            fadeInOrOutColorTable(ctx.fadeLevel);
 
             dbWaitBackBuffer(&ctx.db);
             LoadRGB32(DB_VIEWPORT(&ctx.db), ctx.colorTable32);
@@ -464,10 +475,44 @@ UWORD fsmPlasma(void) {
             break;
         }
         case PLASMA_ANIMATE:
+            // Time-limit
+            if (ctx.animateStartTime == 0)
+            {
+                ctx.animateStartTime = getSystemTime();
+            }
             dbWaitBackBuffer(&ctx.db);
             renderFrame(DB_BACK_BITMAP(&ctx.db));
             dbFlip(&ctx.db);
+            if ((getSystemTime() - ctx.animateStartTime) >= PLASMA_ANIMATE_SECONDS)
+            {
+                ctx.animateStartTime = 0;
+                ctx.state = PLASMA_FADEOUT;
+            }
             break;
+        case PLASMA_FADEOUT:
+        {
+            // Ramp the palette from the full rainbow back down to black
+            if (ctx.fadeLevel <= PLASMA_FADE_SPEED)
+            {
+                ctx.fadeLevel = 0;
+            } 
+            else
+            {
+                ctx.fadeLevel -= PLASMA_FADE_SPEED;
+            }
+            fadeInOrOutColorTable(ctx.fadeLevel);
+
+            dbWaitBackBuffer(&ctx.db);
+            LoadRGB32(DB_VIEWPORT(&ctx.db), ctx.colorTable32);
+            renderFrame(DB_BACK_BITMAP(&ctx.db));
+            dbFlip(&ctx.db);
+
+            if (ctx.fadeLevel == 0)
+            {
+                ctx.state = PLASMA_EXIT;
+            }
+            break;
+        }
         case PLASMA_EXIT:
             return FSM_PLASMA_FINISHED;
     }
@@ -542,7 +587,7 @@ UWORD initPlasma(void) {
     }
 
     // Fade-in starts completely black: every palette entry is (0,0,0)
-    fadeInColorTable(0);
+    fadeInOrOutColorTable(0);
 
     // Open the double buffer: allocates both screen bitmaps and a single hidden screen
     cfg.bitmapWidth = PLASMA_SCREEN_WIDTH;
@@ -621,6 +666,7 @@ void exitPlasma(void) {
     ctx.state = PLASMA_INIT;
     ctx.frame = 0;
     ctx.fadeLevel = 0;
+    ctx.animateStartTime = 0;
 
     writeLog("Plasma effect cleaned up\n");
 }
