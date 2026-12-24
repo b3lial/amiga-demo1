@@ -11,9 +11,11 @@ enum MainFSMState {
     FSM_ROTATINGCUBE_FINISHED = 6,
     FSM_PLASMA = 7,
     FSM_PLASMA_FINISHED = 8,
-    FSM_STOP = 9,
-    FSM_ERROR = 10,
-    FSM_QUIT = 11
+    FSM_ENDCREDITS = 9,
+    FSM_ENDCREDITS_FINISHED = 10,
+    FSM_STOP = 11,
+    FSM_ERROR = 12,
+    FSM_QUIT = 13
 };
 
 #endif

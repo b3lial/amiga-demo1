@@ -14,6 +14,7 @@
 #include "effects/showlogo.h"
 #include "effects/rotatingcube.h"
 #include "effects/plasma.h"
+#include "effects/endcredits.h"
 
 
 int main(void) {
@@ -96,7 +97,16 @@ int main(void) {
                 break;
 
             case FSM_PLASMA_FINISHED:
+                fsmNextState = initEndCredits();
                 exitPlasma();
+                break;
+
+            case FSM_ENDCREDITS:
+                fsmNextState = fsmEndCredits();
+                break;
+
+            case FSM_ENDCREDITS_FINISHED:
+                exitEndCredits();
                 fsmNextState = FSM_STOP;
                 break;
 
