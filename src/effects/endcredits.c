@@ -93,7 +93,7 @@ static void showPage(struct BitMap *bm, struct ViewPort *vp, struct TextFont *fo
 //----------------------------------------
 static void showDemoCredits(void) {
     // SDK CHAR is unsigned char, so literals need the cast (see main.c)
-    char *page1[] = { "GREETINGS TO", "", "ALICE", "BOB" };
+    char *page1[] = { "GREETINGS TO", "", "MALFUNCTION", "SCOTCH" };
     struct TextFont *font = OpenFont(&topaz8);
 
     if (!font) {
