@@ -1,3 +1,11 @@
+/*
+ * endcredits.c - final credits effect.
+ *
+ * Each page is drawn once with the text pen set to black (invisible), then
+ * faded in/out by ramping that pen's green level via SetRGB32 - the pixels
+ * never change per frame, so no buffer flip is used. Pages cycle in order.
+ */
+
 #include <string.h>
 #include <exec/types.h>
 #include <graphics/gfx.h>
@@ -10,6 +18,7 @@
 #include "endcredits.h"
 #include "fsmstates.h"
 #include "utils/utils.h"
+#include "utils/timecontroller.h"
 #include "gfx/doublebuffer.h"
 
 // 4-bit per channel, green ramp dark (2) to bright (15); index 0 stays black
@@ -20,13 +29,19 @@ static const UWORD creditsPalette[ENDCREDITS_SCREEN_COLORS] = {
 struct EndCreditsContext {
     enum EndCreditsState state;
     struct DoubleBuffer db;
-    BOOL demoShown;
+    struct TextFont *font;
+    UWORD currentPage;    // index into creditsPages[]
+    ULONG greenLevel;     // current green intensity of the text pen, 0..255
+    ULONG holdStart;      // getSystemTime() when the page reached full brightness
 };
 
 static struct EndCreditsContext ctx = {
     .state = ENDCREDITS_INIT,
     .db = {0},
-    .demoShown = FALSE
+    .font = NULL,
+    .currentPage = 0,
+    .greenLevel = 0,
+    .holdStart = 0
 };
 
 //----------------------------------------
@@ -34,6 +49,23 @@ static struct EndCreditsContext ctx = {
 
 static struct TextAttr topaz8 = { (STRPTR)"topaz.font", 8, FS_NORMAL, FPF_ROMFONT };
 
+// Credit pages cycled in order; the effect ends after the last one fades out.
+struct CreditsPage {
+    char **lines;
+    UWORD count;
+};
+
+static char *page1[] = { "GREETINGS TO", "", "MALFUNCTION", "AND SCOTCH" };
+static char *page2[] = { "THANKS FOR", "", "WATCHING" };
+
+static const struct CreditsPage creditsPages[] = {
+    { page1, 4 },
+    { page2, 3 }
+};
+
+#define CREDITS_PAGE_COUNT ((UWORD)(sizeof(creditsPages) / sizeof(creditsPages[0])))
+
+//----------------------------------------
 /**
  * @brief Set green color value with proper dim level
  */
@@ -51,62 +83,83 @@ static void centerText(struct RastPort *rp, CONST_STRPTR s, WORD width, WORD y) 
     Text(rp, s, len);
 }
 
-static void showPage(struct BitMap *bm, struct ViewPort *vp, struct TextFont *font,
-                     CONST_STRPTR *lines, WORD count, WORD width, WORD height) {
+//----------------------------------------
+// Draw the current page with the text pen at black, so it stays invisible
+// until the fade-in reveals it.
+static void drawCreditsPage(void) {
     struct RastPort rp;
+    struct BitMap *bm = DB_FRONT_BITMAP(&ctx.db);
+    struct ViewPort *vp = DB_VIEWPORT(&ctx.db);
+    const struct CreditsPage *page = &creditsPages[ctx.currentPage];
     WORD i, lh, y;
 
     InitRastPort(&rp);
     rp.BitMap = bm;
-    SetFont(&rp, font);
+    SetFont(&rp, ctx.font);
     SetAPen(&rp, TEXT_PEN);
     SetDrMd(&rp, JAM1);
 
-    SetRGB32(vp, 0, 0, 0, 0); // set background pen to black
-    setGreen(vp, 0); // set pen 1 to green
-    WaitTOF(); // we dont yet use the double buffer flip mechanics
-    SetRast(&rp, 0); // clear screen to black
+    SetRGB32(vp, 0, 0, 0, 0);
+    setGreen(vp, 0);
+    SetRast(&rp, 0);
 
-    lh = font->tf_YSize + 4; // add spacing to every line of text
-    y  = (height - count * lh) / 2; // calculate y position to align text block in the middle of screen
-    for (i = 0; i < count; i++, y += lh)
-    {
-        centerText(&rp, lines[i], width, y);
-    }
-
-    for (i = 0; i <= 255; i += 5) 
-    { 
-        WaitTOF(); 
-        setGreen(vp, i);
-    }
-    for (i = 0; i < 150; i++)
-    {
-        WaitTOF();    // hold ~3 s at PAL
-    }
-    for (i = 255; i >= 0; i -= 5)
-    { 
-        WaitTOF(); 
-        setGreen(vp, i);
+    lh = ctx.font->tf_YSize + 4;
+    y = (ENDCREDITS_SCREEN_HEIGHT - page->count * lh) / 2;
+    for (i = 0; i < page->count; i++, y += lh) {
+        centerText(&rp, (CONST_STRPTR)page->lines[i], ENDCREDITS_SCREEN_WIDTH, y);
     }
 }
 
 //----------------------------------------
-static void showDemoCredits(void) {
-    // SDK CHAR is unsigned char, so literals need the cast (see main.c)
-    char *page1[] = { "GREETINGS TO", "", "MALFUNCTION", "SCOTCH" };
-    struct TextFont *font = OpenFont(&topaz8);
+// Advance the credits animation by one step; fsmEndCredits paces it with WaitTOF.
+static void creditsStep(void) {
+    struct ViewPort *vp = DB_VIEWPORT(&ctx.db);
 
-    if (!font) {
-        writeLog("Error: Could not open topaz.font\n");
-        return;
+    switch (ctx.state) {
+        case ENDCREDITS_DRAW:
+            drawCreditsPage();
+            ctx.greenLevel = 0;
+            ctx.state = ENDCREDITS_FADEIN;
+            break;
+
+        case ENDCREDITS_FADEIN:
+            if (ctx.greenLevel + ENDCREDITS_FADE_STEP >= 255) {
+                ctx.greenLevel = 255;
+                ctx.holdStart = getSystemTime();
+                ctx.state = ENDCREDITS_HOLD;
+            } else {
+                ctx.greenLevel += ENDCREDITS_FADE_STEP;
+            }
+            setGreen(vp, ctx.greenLevel);
+            break;
+
+        case ENDCREDITS_HOLD:
+            if ((getSystemTime() - ctx.holdStart) >= ENDCREDITS_HOLD_SECONDS) {
+                ctx.state = ENDCREDITS_FADEOUT;
+            }
+            break;
+
+        case ENDCREDITS_FADEOUT:
+            if (ctx.greenLevel <= ENDCREDITS_FADE_STEP) {
+                ctx.greenLevel = 0;
+            } else {
+                ctx.greenLevel -= ENDCREDITS_FADE_STEP;
+            }
+            setGreen(vp, ctx.greenLevel);
+
+            if (ctx.greenLevel == 0) {
+                if (ctx.currentPage + 1 < CREDITS_PAGE_COUNT) {
+                    ctx.currentPage++;
+                    ctx.state = ENDCREDITS_DRAW;
+                } else {
+                    ctx.state = ENDCREDITS_EXIT;
+                }
+            }
+            break;
+
+        default:
+            break;
     }
-
-    // front buffer: the SetRGB32 fade only shows on the displayed bitmap
-    showPage(DB_FRONT_BITMAP(&ctx.db), DB_VIEWPORT(&ctx.db), font,
-             (CONST_STRPTR *)page1, 4,
-             ENDCREDITS_SCREEN_WIDTH, ENDCREDITS_SCREEN_HEIGHT);
-
-    CloseFont(font);
 }
 
 //----------------------------------------
@@ -117,14 +170,17 @@ UWORD fsmEndCredits(void) {
 
     switch (ctx.state) {
         case ENDCREDITS_INIT:
-            ctx.state = ENDCREDITS_RUN;
+            ctx.state = ENDCREDITS_DRAW;
             break;
-        case ENDCREDITS_RUN:
-            if (!ctx.demoShown) {
-                ctx.demoShown = TRUE;
-                showDemoCredits();
-            }
+
+        case ENDCREDITS_DRAW:
+        case ENDCREDITS_FADEIN:
+        case ENDCREDITS_HOLD:
+        case ENDCREDITS_FADEOUT:
+            WaitTOF();
+            creditsStep();
             break;
+
         case ENDCREDITS_EXIT:
             return FSM_ENDCREDITS_FINISHED;
     }
@@ -152,6 +208,12 @@ UWORD initEndCredits(void) {
 
     LoadRGB4(DB_VIEWPORT(&ctx.db), creditsPalette, ENDCREDITS_SCREEN_COLORS);
 
+    ctx.font = OpenFont(&topaz8);
+    if (!ctx.font) {
+        writeLog("Error: Could not open topaz.font\n");
+        goto __exit_init_endcredits;
+    }
+
     // bitmaps are BMF_CLEAR, so the first frame is already index 0 = black
     ScreenToFront(ctx.db.screen);
 
@@ -169,8 +231,14 @@ void exitEndCredits(void) {
 
     closeDoubleBuffer(&ctx.db);
 
+    if (ctx.font) {
+        CloseFont(ctx.font);
+        ctx.font = NULL;
+    }
+
     ctx.state = ENDCREDITS_INIT;
-    ctx.demoShown = FALSE;
+    ctx.currentPage = 0;
+    ctx.greenLevel = 0;
 
     writeLog("End credits effect cleaned up\n");
 }
