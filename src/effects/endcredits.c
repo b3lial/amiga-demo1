@@ -111,59 +111,9 @@ static void drawCreditsPage(void) {
 }
 
 //----------------------------------------
-// Advance the credits animation by one step; fsmEndCredits paces it with WaitTOF.
-static void creditsStep(void) {
+UWORD fsmEndCredits(void) {
     struct ViewPort *vp = DB_VIEWPORT(&ctx.db);
 
-    switch (ctx.state) {
-        case ENDCREDITS_DRAW:
-            drawCreditsPage();
-            ctx.greenLevel = 0;
-            ctx.state = ENDCREDITS_FADEIN;
-            break;
-
-        case ENDCREDITS_FADEIN:
-            if (ctx.greenLevel + ENDCREDITS_FADE_STEP >= 255) {
-                ctx.greenLevel = 255;
-                ctx.holdStart = getSystemTime();
-                ctx.state = ENDCREDITS_HOLD;
-            } else {
-                ctx.greenLevel += ENDCREDITS_FADE_STEP;
-            }
-            setGreen(vp, ctx.greenLevel);
-            break;
-
-        case ENDCREDITS_HOLD:
-            if ((getSystemTime() - ctx.holdStart) >= ENDCREDITS_HOLD_SECONDS) {
-                ctx.state = ENDCREDITS_FADEOUT;
-            }
-            break;
-
-        case ENDCREDITS_FADEOUT:
-            if (ctx.greenLevel <= ENDCREDITS_FADE_STEP) {
-                ctx.greenLevel = 0;
-            } else {
-                ctx.greenLevel -= ENDCREDITS_FADE_STEP;
-            }
-            setGreen(vp, ctx.greenLevel);
-
-            if (ctx.greenLevel == 0) {
-                if (ctx.currentPage + 1 < CREDITS_PAGE_COUNT) {
-                    ctx.currentPage++;
-                    ctx.state = ENDCREDITS_DRAW;
-                } else {
-                    ctx.state = ENDCREDITS_EXIT;
-                }
-            }
-            break;
-
-        default:
-            break;
-    }
-}
-
-//----------------------------------------
-UWORD fsmEndCredits(void) {
     if (mouseClick()) {
         ctx.state = ENDCREDITS_EXIT;
     }
@@ -174,11 +124,58 @@ UWORD fsmEndCredits(void) {
             break;
 
         case ENDCREDITS_DRAW:
+            WaitTOF();
+            drawCreditsPage();
+            ctx.greenLevel = 0;
+            ctx.state = ENDCREDITS_FADEIN;
+            break;
+
         case ENDCREDITS_FADEIN:
+            WaitTOF();
+            if (ctx.greenLevel + ENDCREDITS_FADE_STEP >= 255)
+            {
+                ctx.greenLevel = 255;
+                ctx.holdStart = getSystemTime();
+                ctx.state = ENDCREDITS_HOLD;
+            } 
+            else
+            {
+                ctx.greenLevel += ENDCREDITS_FADE_STEP;
+            }
+            setGreen(vp, ctx.greenLevel);
+            break;
+
         case ENDCREDITS_HOLD:
+            WaitTOF();
+            if ((getSystemTime() - ctx.holdStart) >= ENDCREDITS_HOLD_SECONDS)
+            {
+                ctx.state = ENDCREDITS_FADEOUT;
+            }
+            break;
+
         case ENDCREDITS_FADEOUT:
             WaitTOF();
-            creditsStep();
+            if (ctx.greenLevel <= ENDCREDITS_FADE_STEP)
+            {
+                ctx.greenLevel = 0;
+            } 
+            else
+            {
+                ctx.greenLevel -= ENDCREDITS_FADE_STEP;
+            }
+            setGreen(vp, ctx.greenLevel);
+
+            if (ctx.greenLevel == 0) {
+                if (ctx.currentPage + 1 < CREDITS_PAGE_COUNT) 
+                {
+                    ctx.currentPage++;
+                    ctx.state = ENDCREDITS_DRAW;
+                } 
+                else 
+                {
+                    ctx.state = ENDCREDITS_EXIT;
+                }
+            }
             break;
 
         case ENDCREDITS_EXIT:
