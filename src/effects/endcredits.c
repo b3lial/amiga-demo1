@@ -53,14 +53,56 @@ static struct TextAttr topaz8 = { (STRPTR)"topaz.font", 8, FS_NORMAL, FPF_ROMFON
 struct CreditsPage {
     char **lines;
     UWORD count;
+    UBYTE holdSeconds;    // time at full brightness
 };
 
-static char *page1[] = { "GREETINGS TO", "", "MALFUNCTION", "AND SCOTCH" };
-static char *page2[] = { "THANKS FOR", "", "WATCHING" };
+static char *page1[] = {
+    "YOU HAVE REACHED THE END",
+    "OF THIS DEMO.",
+    "THANK YOU FOR WATCHING.",
+    "",
+    "EVER SINCE I WAS A KID,",
+    "I WANTED TO BUILD MY OWN",
+    "AMIGA PROD. NOW THIS DREAM",
+    "HAS FINALLY COME TRUE."
+};
+static char *page2[] = {
+    "SOURCE CODE AVAILABLE AT",
+    "",
+    "HTTPS://GITHUB.COM/B3LIAL/AMIGA-DEMO1"
+};
+static char *page3[] = {
+    "THIS DEMO DOES NOT ACCESS",
+    "THE HARDWARE DIRECTLY.",
+    "INSTEAD, IT USES THE AMIGAOS APIS.",
+    "",
+    "FURTHERMORE, I DESIGNED",
+    "CPU-HEAVY EFFECTS LIKE THE CUBE",
+    "TO MAKE USE OF MY 060 CARD."
+};
+static char *page4[] = {
+    "BECAUSE AMIGAOS STAYS ACTIVE,",
+    "EFFECTS ARE PRECALCULATED",
+    "IN THE BACKGROUND",
+    "USING MULTITASKING."
+};
+static char *page5[] = {
+    "GREETINGS TO",
+    "",
+    "SCOTCH",
+    "AND MALFUNCTION",
+    "",
+    "VX RULES ;)"
+};
+
+#define CREDITS_PAGE(lines, seconds) { lines, sizeof(lines) / sizeof(lines[0]), seconds }
 
 static const struct CreditsPage creditsPages[] = {
-    { page1, 4 },
-    { page2, 3 }
+    CREDITS_PAGE(page1, 8),
+    CREDITS_PAGE(page2, 6),
+    CREDITS_PAGE(page3, 8),
+    CREDITS_PAGE(page4, 6),
+    CREDITS_PAGE(page5, 5)
 };
 
 #define CREDITS_PAGE_COUNT ((UWORD)(sizeof(creditsPages) / sizeof(creditsPages[0])))
@@ -147,7 +189,7 @@ UWORD fsmEndCredits(void) {
 
         case ENDCREDITS_HOLD:
             WaitTOF();
-            if ((getSystemTime() - ctx.holdStart) >= ENDCREDITS_HOLD_SECONDS)
+            if ((getSystemTime() - ctx.holdStart) >= creditsPages[ctx.currentPage].holdSeconds)
             {
                 ctx.state = ENDCREDITS_FADEOUT;
             }

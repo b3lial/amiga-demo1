@@ -18,7 +18,6 @@ enum EndCreditsState {
 
 // Seconds each page stays at full brightness before fading out, measured with
 // getSystemTime() (whole-second resolution, like plasma/cube).
-#define ENDCREDITS_HOLD_SECONDS 5
 
 #define ENDCREDITS_SCREEN_WIDTH  320
 #define ENDCREDITS_SCREEN_HEIGHT 256
