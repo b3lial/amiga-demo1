@@ -83,10 +83,21 @@ static char *page3[] = {
 static char *page4[] = {
     "BECAUSE AMIGAOS STAYS ACTIVE,",
     "EFFECTS ARE PRECALCULATED",
-    "IN THE BACKGROUND",
-    "USING MULTITASKING."
+    "IN LOW-PRIORITY BACKGROUND TASKS,",
+    "STARTED WITH CREATETASK()",
+    "AND SYNCED VIA EXEC SIGNALS."
 };
 static char *page5[] = {
+    "SCREEN FLIPS USE THE OFFICIAL",
+    "CHANGESCREENBUFFER() API,",
+    "SYNCED VIA EXEC MESSAGE PORTS."
+};
+static char *page6[] = {
+    "ALL TIMING COMES FROM THE",
+    "TIMER.DEVICE, SO THE DEMO RUNS",
+    "AT THE SAME SPEED ON PAL AND NTSC."
+};
+static char *page7[] = {
     "GREETINGS TO",
     "",
     "SCOTCH",
@@ -101,8 +112,10 @@ static const struct CreditsPage creditsPages[] = {
     CREDITS_PAGE(page1, 8),
     CREDITS_PAGE(page2, 6),
     CREDITS_PAGE(page3, 8),
-    CREDITS_PAGE(page4, 6),
-    CREDITS_PAGE(page5, 5)
+    CREDITS_PAGE(page4, 7),
+    CREDITS_PAGE(page5, 6),
+    CREDITS_PAGE(page6, 6),
+    CREDITS_PAGE(page7, 5)
 };
 
 #define CREDITS_PAGE_COUNT ((UWORD)(sizeof(creditsPages) / sizeof(creditsPages[0])))
