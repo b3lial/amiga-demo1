@@ -103,7 +103,7 @@ static char *page7[] = {
     "SCOTCH",
     "AND MALFUNCTION",
     "",
-    "VX RULES ;)"
+    "VX RULEZ"
 };
 
 #define CREDITS_PAGE(lines, seconds) { lines, sizeof(lines) / sizeof(lines[0]), seconds }
