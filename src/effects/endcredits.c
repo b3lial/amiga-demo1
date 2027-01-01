@@ -21,10 +21,8 @@
 #include "utils/timecontroller.h"
 #include "gfx/doublebuffer.h"
 
-// 4-bit per channel, green ramp dark (2) to bright (15); index 0 stays black
-static const UWORD creditsPalette[ENDCREDITS_SCREEN_COLORS] = {
-    0x0000, 0x0020, 0x0040, 0x0060, 0x0080, 0x00A0, 0x00D0, 0x00F0
-};
+// both pens start black; pen 1 is faded in by setGreen()
+static const UWORD creditsPalette[ENDCREDITS_SCREEN_COLORS] = { 0x0000, 0x0000 };
 
 struct EndCreditsContext {
     enum EndCreditsState state;
